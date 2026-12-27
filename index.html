@@ -1,0 +1,3467 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+
+<head>
+    <meta charset="utf-8">
+    <title>Interactive GIS Dashboard Pro</title>
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.108/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.108/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://unpkg.com/shpjs@latest/dist/shp.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@turf/turf@7.3.0/turf.min.js"></script>
+    <style>
+        body,
+        html {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #0f172a;
+        }
+
+        #activationModal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(15, 23, 42, 0.95);
+            z-index: 99999;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .activation-box {
+            background: #1e293b;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            text-align: center;
+            width: 320px;
+            border: 1px solid #334155;
+        }
+
+        .activation-box h3 {
+            color: #f8fafc;
+            margin-bottom: 15px;
+            font-size: 18px;
+        }
+
+        .activation-box input {
+            width: 100%;
+            padding: 10px;
+            margin-bottom: 15px;
+            border-radius: 6px;
+            border: 1px solid #475569;
+            background: #0f172a;
+            color: #fff;
+            text-align: center;
+            font-size: 16px;
+            box-sizing: border-box;
+        }
+
+        .activation-box button {
+            width: 100%;
+            padding: 10px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .activation-box button:hover {
+            background: #0056b3;
+        }
+
+        .error-msg {
+            color: #dc3545;
+            font-size: 12px;
+            margin-top: 10px;
+            display: none;
+        }
+
+        #appContainer {
+            display: flex;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #pdfSection {
+            width: 40%;
+            min-width: 200px;
+            height: 100%;
+            background: #1e293b;
+            display: none;
+            flex-direction: column;
+            position: relative;
+            transition: width 0.3s ease;
+        }
+
+        #pdfHeader {
+            background: #0f172a;
+            color: #f8fafc;
+            padding: 10px 15px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-weight: bold;
+            border-bottom: 1px solid #334155;
+        }
+
+        #pdfTitle {
+            font-size: 13px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 200px;
+        }
+
+        #pdfViewer {
+            width: 100%;
+            height: calc(100% - 40px);
+            border: none;
+            background: #ffffff;
+        }
+
+        #resizer {
+            width: 8px;
+            height: 100%;
+            background: #334155;
+            cursor: col-resize;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.2s;
+            z-index: 10;
+        }
+
+        #resizer:hover,
+        #resizer.dragging {
+            background: #007bff;
+        }
+
+        #resizer::after {
+            content: "⋮";
+            color: #94a3b8;
+            font-weight: bold;
+            font-size: 14px;
+        }
+
+        #mapSection {
+            flex: 1;
+            height: 100%;
+            position: relative;
+            background: #d7e3f4;
+            transition: all 0.3s ease;
+        }
+
+        #cesiumContainer {
+            width: 100%;
+            height: 100%;
+            background: #d7e3f4;
+        }
+
+        #drawCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 500;
+            pointer-events: none;
+        }
+
+        #toolbar {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            z-index: 1000;
+            background: rgba(255, 255, 255, 0.92);
+            backdrop-filter: blur(12px);
+            padding: 8px;
+            border-radius: 10px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.4);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            width: 150px;
+            height: 540px;
+            min-height: 180px;
+            max-height: calc(100vh - 30px);
+            overflow: visible;
+        }
+
+        #toolbarHeader {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            width: 100%;
+            flex: 0 0 auto;
+        }
+
+        #toolbarHeader {
+            user-select: none;
+            flex: 0 0 auto;
+        }
+
+        #toolbarDragHandle {
+            display: none;
+        }
+
+        /* منطقة تمرير الأدوات مثل شريط Places في Google Earth Pro */
+        #toolbarBody {
+            display: flex;
+            flex: 1 1 auto;
+            min-height: 0;
+            width: 100%;
+            overflow: hidden;
+            gap: 2px;
+            direction: ltr;
+        }
+
+        #toolbarScroll {
+            flex: 1 1 auto;
+            min-width: 0;
+            min-height: 0;
+            height: 100%;
+            overflow-y: auto;
+            overflow-x: hidden;
+            padding-right: 1px;
+            scrollbar-width: none;
+            -ms-overflow-style: none;
+            direction: rtl;
+        }
+
+        #toolbarScroll::-webkit-scrollbar {
+            width: 0;
+            height: 0;
+        }
+
+        /* مقبض تغيير ارتفاع قائمة الأدوات: سحب فقط، في منتصف أسفل القائمة */
+        #toolbar {
+            overflow: visible;
+        }
+
+        #toolbarResizeControl {
+            position: absolute;
+            left: 50%;
+            bottom: -10px;
+            transform: translateX(-50%);
+            width: 54px;
+            height: 8px;
+            background: #eeeeee;
+            border: 1px solid #b8b8b8;
+            border-radius: 4px;
+            box-sizing: border-box;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+            z-index: 20;
+            box-shadow: 1px 1px 3px rgba(0,0,0,.12);
+            cursor: ns-resize;
+        }
+
+        #toolbarResizeThumb {
+            width: 32px;
+            height: 4px;
+            border-radius: 3px;
+            background: #888888;
+            cursor: ns-resize;
+        }
+
+        #toolbarResizeControl:hover #toolbarResizeThumb,
+        #toolbarResizeThumb.dragging {
+            background: #666666;
+        }
+
+        #placesPanel {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            z-index: 1000;
+            background: #ffffff;
+            border: 1px solid #999999;
+            box-shadow: 2px 2px 10px rgba(0, 0, 0, 0.2);
+            width: 290px;
+            max-height: 85vh;
+            display: flex;
+            flex-direction: column;
+            font-family: Arial, sans-serif;
+            font-size: 11px;
+            border-radius: 0px;
+        }
+
+        #placesHeader {
+            background: linear-gradient(to bottom, #f0f0f0, #e0e0e0);
+            border-bottom: 1px solid #cccccc;
+            padding: 6px 8px;
+            font-weight: bold;
+            color: #333333;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        #placesSearchBox {
+            padding: 6px;
+            background: #f7f7f7;
+            border-bottom: 1px solid #ccc;
+            direction: rtl;
+        }
+        #placesSearchRow {
+            display: flex;
+            gap: 4px;
+            align-items: center;
+        }
+        #placesSearchInput {
+            flex: 1;
+            min-width: 0;
+            height: 27px;
+            box-sizing: border-box;
+            border: 1px solid #aaa;
+            border-radius: 3px;
+            padding: 3px 6px;
+            font-size: 11px;
+            color: #222;
+            background: #fff;
+            outline: none;
+        }
+        #placesSearchInput:focus { border-color: #4285f4; box-shadow: 0 0 0 1px #4285f4; }
+        #placesSearchBtn {
+            height: 27px;
+            padding: 0 8px;
+            border: 1px solid #777;
+            border-radius: 3px;
+            background: #fff;
+            color: #333;
+            font-size: 10px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        #placesSearchBtn:hover { background: #eaf3ff; border-color: #4285f4; color: #1a73e8; }
+        #placesSearchStatus {
+            min-height: 14px;
+            padding-top: 3px;
+            font-size: 9px;
+            color: #666;
+            text-align: right;
+        }
+
+        #placesSearchAttribution{font-size:9px;color:#888;text-align:center;padding:3px 0}.places-admin-toolbar{display:flex;gap:3px;margin-top:4px}.places-admin-btn{flex:1;padding:3px 4px;border:1px solid #ccc;background:#f8f8f8;border-radius:3px;font-size:9px;cursor:pointer}.places-admin-btn.active{background:#e8f2ff;border-color:#4a90e2;color:#1b5fa7}#placesSearchResults{max-height:180px;overflow-y:auto;margin-top:4px;border-top:1px solid #ddd}.places-search-result{display:flex;align-items:center;gap:6px;padding:6px 7px;cursor:pointer;border-bottom:1px solid #eee;background:#fff;direction:rtl}.places-search-result:hover{background:#f0f5ff}.places-search-result .result-text{flex:1;min-width:0}.places-search-result .result-name{font-weight:700;color:#222}.places-search-result .result-address{color:#777;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #placesTreeContainer {
+            overflow-y: auto;
+            height: 250px;
+            min-height: 50px;
+            max-height: 70vh;
+            padding: 4px;
+            background: #ffffff;
+            direction: ltr;
+            text-align: left;
+        }
+
+        #verticalResizer {
+            height: 6px;
+            background: #e0e0e0;
+            border-top: 1px solid #ccc;
+            border-bottom: 1px solid #ccc;
+            cursor: row-resize;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+        }
+
+        #verticalResizer:hover,
+        #verticalResizer.dragging {
+            background: #007bff;
+        }
+
+        #verticalResizer::after {
+            content: "⋯";
+            color: #666;
+            font-size: 10px;
+            line-height: 0;
+        }
+
+        #placesTree,
+        #placesTree ul {
+            list-style: none;
+            padding-left: 16px;
+            margin: 0;
+        }
+
+        #placesTree li {
+            margin: 2px 0;
+        }
+
+        .earth-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            padding: 2px 4px;
+            border-radius: 3px;
+        }
+
+        .earth-item.selected-place {
+            background: #cfe8ff;
+            outline: 1px solid #4a90e2;
+        }
+
+        .earth-item:hover {
+            background: #3399ff33;
+        }
+
+        /* سحب وترتيب الطبقات داخل Places */
+        .earth-item.layer-draggable {
+            cursor: grab;
+        }
+        .earth-item.layer-draggable:active {
+            cursor: grabbing;
+        }
+        .earth-item.dragging-layer {
+            opacity: 0.45;
+            outline: 2px dashed #007bff;
+        }
+        .earth-item.layer-drop-before {
+            border-top: 2px solid #007bff;
+        }
+        .earth-item.layer-drop-after {
+            border-bottom: 2px solid #007bff;
+        }
+        .layer-drag-handle {
+            flex: 0 0 18px;
+            width: 18px;
+            color: #777;
+            font-size: 14px;
+            line-height: 16px;
+            text-align: center;
+            cursor: grab;
+            user-select: none;
+        }
+        .layer-drag-handle:active {
+            cursor: grabbing;
+        }
+
+        .earth-item-left {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            flex: 1;
+            overflow: hidden;
+        }
+
+        .earth-item input[type="checkbox"] {
+            margin: 0 2px 0 0;
+            cursor: pointer;
+            width: 12px;
+            height: 12px;
+        }
+
+        .earth-icon {
+            width: 14px;
+            height: 14px;
+            display: inline-block;
+            vertical-align: middle;
+            flex-shrink: 0;
+            cursor: pointer;
+        }
+
+        .earth-icon:hover {
+            filter: brightness(1.2);
+        }
+
+        .earth-label {
+            color: #000000;
+            font-size: 11px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .earth-label:hover {
+            color: #007bff;
+            text-decoration: underline;
+        }
+
+        .delete-btn {
+            background: #dc3545;
+            color: white;
+            border: none;
+            border-radius: 3px;
+            padding: 1px 5px;
+            font-size: 9px;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .delete-btn:hover {
+            background: #bd2130;
+        }
+
+        .places-color-controls {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            flex-shrink: 0;
+            padding: 1px;
+        }
+
+        .places-color-input {
+            width: 18px;
+            height: 18px;
+            padding: 1px;
+            border: 1px solid #999;
+            border-radius: 3px;
+            background: #fff;
+            cursor: pointer;
+            box-sizing: border-box;
+        }
+
+        .places-color-input:hover {
+            border-color: #007bff;
+            transform: scale(1.08);
+        }
+
+
+        /* أسهم ترتيب الأدوات - بنفس فكرة أسهم Places */
+        .toolbar-item-wrapper {
+            display: flex;
+            align-items: stretch;
+            gap: 2px;
+            width: 100%;
+            flex-shrink: 0;
+        }
+
+        .toolbar-item-wrapper > .btn,
+        .toolbar-item-wrapper > .control-group {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .toolbar-order-controls {
+            display: flex;
+            flex-direction: column;
+            width: 16px;
+            flex: 0 0 16px;
+            gap: 1px;
+        }
+
+        .toolbar-order-btn {
+            width: 16px;
+            height: 14px;
+            padding: 0;
+            margin: 0;
+            border: 1px solid #aaa;
+            border-radius: 2px;
+            background: #fff;
+            color: #555;
+            font-size: 9px;
+            line-height: 12px;
+            cursor: pointer;
+        }
+
+        .toolbar-order-btn:hover:not(:disabled) {
+            background: #e8f2ff;
+            border-color: #007bff;
+            color: #007bff;
+        }
+
+        .toolbar-order-btn:disabled {
+            opacity: .35;
+            cursor: default;
+        }
+
+        .toolbar-item-wrapper.is-fixed {
+            width: 100%;
+        }
+
+        .btn {
+            padding: 6px 8px;
+            border: none;
+            border-radius: 6px;
+            background: #007bff;
+            color: white;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 6px;
+        }
+
+        .btn:hover {
+            background: #0056b3;
+        }
+
+        .btn.active {
+            background: #28a745;
+            box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.2);
+        }
+
+        .btn-danger {
+            background: #dc3545;
+        }
+
+        .btn-danger:hover {
+            background: #bd2130;
+        }
+
+        .btn-success {
+            background: #17a2b8;
+        }
+
+        .btn-success:hover {
+            background: #117a8b;
+        }
+
+        .btn-warning {
+            background: #ffc107;
+            color: #212529;
+        }
+
+        .btn-warning:hover {
+            background: #e0a800;
+        }
+
+        .btn-dark {
+            background: #343a40;
+            color: #fff;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            background: rgba(0, 0, 0, 0.04);
+            padding: 4px 6px;
+            border-radius: 6px;
+        }
+
+        .control-group label {
+            font-size: 10px;
+            font-weight: 700;
+            color: #444;
+        }
+
+        select,
+        input[type="color"] {
+            padding: 4px 6px;
+            border-radius: 4px;
+            border: 1px solid #ccc;
+            font-size: 11px;
+            font-weight: 600;
+            width: 100%;
+            box-sizing: border-box;
+            background: #fff;
+        }
+
+        input[type="color"] {
+            height: 25px;
+            padding: 1px;
+            cursor: pointer;
+        }
+
+        .disable-iframe iframe {
+            pointer-events: none;
+        }
+
+        /* توحيد شكل قائمة الأدوات: كل العناصر بعرض واحد مثل الصورة المرجعية */
+        #toolbarScroll > .btn,
+        #toolbarScroll > .control-group,
+        #toolbarScroll > #coords,
+        #toolbarScroll > #recordingStatus {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+            flex: 0 0 auto;
+        }
+
+        #toolbarScroll > .btn {
+            min-height: 27px !important;
+            height: 27px !important;
+            padding: 4px 7px !important;
+            margin: 0 !important;
+            justify-content: space-between !important;
+            align-items: center !important;
+            border-radius: 5px !important;
+            white-space: nowrap;
+        }
+
+        #toolbarScroll > .control-group {
+            padding: 3px 5px !important;
+            margin: 0 !important;
+            gap: 2px !important;
+            border-radius: 5px !important;
+        }
+
+        #toolbarScroll > .control-group label {
+            line-height: 13px !important;
+            margin: 0 !important;
+        }
+
+        #toolbarScroll > .control-group select,
+        #toolbarScroll > .control-group input[type="color"] {
+            width: 100% !important;
+            box-sizing: border-box !important;
+        }
+
+        #toolbarScroll > #kmlStyleGroup input[type="color"] {
+            height: 21px !important;
+        }
+
+        #toolbarScroll > #kmlStyleGroup .btn {
+            width: 100% !important;
+            min-height: 25px !important;
+            height: 25px !important;
+            font-size: 10px !important;
+        }
+
+        #toolbarScroll > #coords,
+        #toolbarScroll > #recordingStatus {
+            min-height: 24px;
+            padding: 4px !important;
+            margin: 0 !important;
+        }
+
+        /* منع أي عنصر داخلي من توسيع القائمة */
+        #toolbarScroll {
+            box-sizing: border-box;
+            width: 100%;
+        }
+
+        #toolbarScroll > * {
+            box-sizing: border-box;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="activationModal">
+        <div class="activation-box">
+            <h3>🔐 أدخل كود التفعيل</h3>
+            <p style="color: #94a3b8; font-size: 12px; margin-bottom: 15px;">الرجاء إدخال كود التفعيل الخاص بك</p>
+            <input type="text" id="activationCodeInput" placeholder="أدخل الكود هنا"
+                onkeydown="if(event.key === 'Enter') checkActivationCode()">
+            <button onclick="checkActivationCode()">تفعيل التطبيق</button>
+            <div id="errorMsg" class="error-msg">كود التفعيل غير صالح.</div>
+        </div>
+    </div>
+
+    <div id="appContainer">
+
+        <div id="pdfSection">
+            <div id="pdfHeader">
+                <span id="pdfTitle">📄 قم بفتح مستند PDF من الأدوات</span>
+                <div style="display: flex; gap: 6px;">
+                    <button id="toggleMapFullscreenBtn" class="btn btn-success" style="padding: 2px 8px;"
+                        onclick="toggleMapVisibility()">🗺️ إخفاء الخريطة</button>
+                    <button class="btn btn-dark" style="padding: 2px 8px;" onclick="togglePdfSection(false)">🙈 إخفاء
+                        الـ PDF</button>
+                </div>
+            </div>
+            <iframe id="pdfViewer"></iframe>
+        </div>
+
+        <div id="resizer"></div>
+
+        <div id="mapSection">
+            <canvas id="drawCanvas"></canvas>
+
+            <button id="showPdfBtn" class="btn btn-warning"
+                style="position: absolute; top: 15px; left: 15px; z-index: 999; display: none;"
+                onclick="togglePdfSection(true)">📄 إظهار الـ PDF</button>
+
+            <button id="showPlacesBtn" class="btn btn-dark"
+                style="position: absolute; top: 15px; left: 15px; z-index: 999; display: none;"
+                onclick="togglePlacesPanel(true)">📂 إظهار الأماكن</button>
+
+            <button id="showToolbarBtn" class="btn btn-dark"
+                style="position: absolute; top: 15px; right: 15px; z-index: 999; display: none;"
+                onclick="toggleToolbar(true)">🛠️ إظهار الأدوات</button>
+
+            <div id="placesPanel">
+                <div id="placesHeader">
+                    <span>Places</span>
+                    <div style="display: flex; gap: 4px;">
+                        <button class="btn btn-danger" style="padding: 1px 4px; font-size: 9px;"
+                            onclick="clearAllPlaces()">Delete All</button>
+                        <button class="btn btn-dark" style="padding: 1px 4px; font-size: 9px;"
+                            onclick="togglePlacesPanel(false)">إخفاء</button>
+                    </div>
+                </div>
+                <div id="placesSearchBox">
+                    <div id="placesSearchRow">
+                        <input id="placesSearchInput" type="text" placeholder="🔎 قارة / دولة / محافظة / مركز / قسم / شيخة..." autocomplete="off"
+                            onkeydown="if(event.key === 'Enter') searchPlace()">
+                        <button id="placesSearchBtn" onclick="searchPlace()">بحث</button>
+                    </div>
+                    <div id="placesSearchStatus"></div><div id="placesSearchResults"></div><div id="placesSearchAttribution">الحدود الإدارية: geoBoundaries</div>
+                </div>
+                <div id="placesTreeContainer">
+                    <ul id="placesTree">
+                        <li style="color: #666666; padding: 5px; text-align: center;">No items</li>
+                    </ul>
+                </div>
+                <div id="verticalResizer"></div>
+            </div>
+
+            <div id="toolbar">
+                <div id="toolbarHeader" title="مرر داخل القائمة لأعلى أو لأسفل">
+                    <button id="hideToolbarBtn" class="btn btn-dark" onclick="toggleToolbar(false)">🙈 إخفاء الأدوات</button>
+                </div>
+                <div id="toolbarBody">
+                    <div id="toolbarScroll">
+                <button id="navBtn" class="btn active" onclick="setMode('nav')">🖐️ حرك الخريطة</button>
+                <button id="drawBtn" class="btn" onclick="setMode('draw')">✏️ رسم حر</button>
+                <button id="eraserBtn" class="btn btn-warning" onclick="setMode('erase')">🧹 ممحاة</button>
+                <button id="measureBtn" class="btn" onclick="setMode('measure')">📏 قياس مسافة</button>
+
+                <div class="control-group" id="eraserSizeGroup" style="display: none;">
+                    <label>🧹 حجم الممحاة</label>
+                    <select id="eraserSize">
+                        <option value="10">صغير</option>
+                        <option value="25" selected>متوسط</option>
+                        <option value="45">كبير</option>
+                    </select>
+                </div>
+
+                <div class="control-group">
+                    <label>🌏 نوع الخريطة</label>
+                    <select id="mapSource" onchange="changeMapSource(this.value)">
+                        <option value="googleSat">Google Earth</option>
+                        <option value="googleHybrid">Google Hybrid</option>
+                        <option value="googleStreets">Google Maps</option>
+                        <option value="esriSat" selected>Esri Satellite</option>
+                        <option value="esriStreet">Esri Streets</option>
+                        <option value="esriTopo">Esri Topographic</option>
+                        <option value="esriPhysical">Esri Physical</option>
+                        <option value="esriNatGeo">Esri National Geographic</option>
+                        <option value="esriOcean">Esri Ocean</option>
+                        <option value="cartoLight">Carto Light</option>
+                        <option value="cartoDark">Carto Dark</option>
+                        <option value="osm">OpenStreetMap</option>
+                        <option value="openTopo">OpenTopoMap</option>
+                    </select>
+                </div>
+
+                <button class="btn btn-success" onclick="document.getElementById('fileInput').click()">📁 KML /
+                    Zip</button>
+                <input type="file" id="fileInput" accept=".kml, .kmz, .zip" style="display: none;"
+                    onchange="handleFileUpload(event)">
+
+                <button class="btn btn-warning" onclick="document.getElementById('pdfInput').click()">📄 فتح
+                    PDF</button>
+                <input type="file" id="pdfInput" accept=".pdf" style="display: none;" onchange="handlePdfUpload(event)">
+
+                <button id="showPdfToolbarBtn" class="btn btn-warning" style="display: none;"
+                    onclick="togglePdfSection(true)">📄 إظهار الـ PDF</button>
+
+                <button id="showMapToolbarBtn" class="btn btn-success" style="display: none;"
+                    onclick="toggleMapVisibility()">🗺️ إظهار الخريطة</button>
+
+                <div class="control-group">
+                    <label>🎨 اللون</label>
+                    <input type="color" id="lineColor" value="#ff0000">
+                </div>
+
+                <div class="control-group">
+                    <label>📏 السُمْك</label>
+                    <select id="lineWidth">
+                        <option value="2">2px</option>
+                        <option value="4" selected>4px</option>
+                        <option value="8">8px</option>
+                        <option value="12">12px</option>
+                    </select>
+                </div>
+
+                <div class="control-group" id="kmlStyleGroup">
+                    <label>🎨 لون العنصر المحدد</label>
+                    <input type="color" id="kmlLineColor" value="#ff0000" title="لون الخط / حدود المضلع">
+                    <input type="color" id="kmlFillColor" value="#ffff00" title="لون التعبئة">
+                    <label style="font-size:9px;font-weight:500;">شفافية التعبئة</label>
+                    <input type="range" id="kmlFillOpacity" min="0" max="100" value="35" style="width:100%;">
+                    <button class="btn btn-warning" style="font-size:10px;" onclick="applyKmlStyleToSelected()">🎨 تطبيق الآن</button>
+                    <span id="kmlSelectedName" style="font-size:9px;color:#555;white-space:normal;word-break:break-word;">لم يتم تحديد ملف</span>
+                </div>
+
+                <button class="btn btn-dark" onclick="takeMapScreenshot()">📸 لقطة شاشة</button>
+                <button id="recordVideoBtn" class="btn btn-danger" onclick="toggleVideoRecording()">🔴 تسجيل فيديو</button>
+                <div id="recordingStatus" style="display:none;font-size:10px;padding:4px;background:#fff1f1;color:#c00;border-radius:4px;text-align:center;font-weight:700;">
+                    🔴 جارٍ التسجيل: <span id="recordingTime">00:00</span>
+                </div>
+                <div id='coords'
+                    style='font-size:10px;padding:4px;background:#fff;border-radius:4px;text-align:center;'>Lat:- Lon:-
+                </div>
+                    </div>
+                    <div id="toolbarResizeControl" aria-label="اسحب لأعلى أو لأسفل لتغيير ارتفاع قائمة الأدوات">
+                        <div id="toolbarResizeThumb" title="اسحب لأعلى لتصغير القائمة أو لأسفل لتكبيرها"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="cesiumContainer"></div>
+        </div>
+
+    </div>
+
+    <script>
+        // تغيير ارتفاع قائمة الأدوات بالسحب فقط: لأعلى = تصغير، لأسفل = تكبير.
+        (function initToolbarResizeControl() {
+            const toolbar = document.getElementById('toolbar');
+            const control = document.getElementById('toolbarResizeControl');
+            const thumb = document.getElementById('toolbarResizeThumb');
+            if (!toolbar || !control || !thumb) return;
+
+            const MIN_HEIGHT = 180;
+            let dragging = false;
+            let startY = 0;
+            let startHeight = 0;
+
+            function maxHeight() {
+                return Math.max(MIN_HEIGHT, window.innerHeight - 30);
+            }
+
+            function setToolbarHeight(height) {
+                const h = Math.max(MIN_HEIGHT, Math.min(maxHeight(), height));
+                toolbar.style.height = h + 'px';
+            }
+
+            function startDrag(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                dragging = true;
+                startY = e.clientY;
+                startHeight = toolbar.offsetHeight;
+                thumb.classList.add('dragging');
+                document.body.style.userSelect = 'none';
+                document.body.style.cursor = 'ns-resize';
+            }
+
+            thumb.addEventListener('mousedown', startDrag);
+            control.addEventListener('mousedown', startDrag);
+
+            document.addEventListener('mousemove', (e) => {
+                if (!dragging) return;
+                // سحب لأعلى = ارتفاع أصغر، سحب لأسفل = ارتفاع أكبر
+                setToolbarHeight(startHeight + (e.clientY - startY));
+            });
+
+            document.addEventListener('mouseup', () => {
+                if (!dragging) return;
+                dragging = false;
+                thumb.classList.remove('dragging');
+                document.body.style.userSelect = '';
+                document.body.style.cursor = '';
+            });
+
+            // دعم اللمس/الماوس الحديث
+            control.addEventListener('pointerdown', (e) => {
+                if (e.pointerType === 'mouse') return;
+                e.preventDefault();
+                control.setPointerCapture?.(e.pointerId);
+                dragging = true;
+                startY = e.clientY;
+                startHeight = toolbar.offsetHeight;
+                thumb.classList.add('dragging');
+            });
+
+            control.addEventListener('pointermove', (e) => {
+                if (!dragging || e.pointerType === 'mouse') return;
+                setToolbarHeight(startHeight + (e.clientY - startY));
+            });
+
+            control.addEventListener('pointerup', () => {
+                if (!dragging) return;
+                dragging = false;
+                thumb.classList.remove('dragging');
+            });
+        })();
+    
+    </script>
+
+    <!-- كود فايربيس والربط بقاعدة البيانات (محدث لمنع التكرار) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getFirestore, collection, getDocs, updateDoc, doc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyCV8Tmspfl17BfEwk8MwQTb88Ht2v4JcRg",
+            authDomain: "mapsliv.firebaseapp.com",
+            projectId: "mapsliv",
+            storageBucket: "mapsliv.firebasestorage.app",
+            messagingSenderId: "532083204693",
+            appId: "1:532083204693:web:44b4b1a80796cb09da2adc",
+            measurementId: "G-L17594VNJP"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+
+        window.checkActivationCode = async function () {
+            const enteredCode = document.getElementById('activationCodeInput').value.trim();
+            const errorMsg = document.getElementById('errorMsg');
+
+            if (!enteredCode) {
+                errorMsg.innerText = "الرجاء إدخال كود التفعيل.";
+                errorMsg.style.display = 'block';
+                return;
+            }
+
+            try {
+                const querySnapshot = await getDocs(collection(db, "codes"));
+                let matchedDoc = null;
+
+                querySnapshot.forEach((documentSnapshot) => {
+                    if (documentSnapshot.data().code === enteredCode) {
+                        matchedDoc = documentSnapshot;
+                    }
+                });
+
+                if (matchedDoc) {
+                    const data = matchedDoc.data();
+
+                    // منع تكرار الاستخدام إذا كان الكود مستخدماً مسبقاً
+                    if (data.isUsed === true) {
+                        errorMsg.innerText = "عذراً، هذا الكود مستخدم بالفعل ولا يمكن استخدامه مرة أخرى.";
+                        errorMsg.style.display = 'block';
+                        return;
+                    }
+
+                    // تحديث الحالة في فايربيس لتصبح مستخدمة (true)
+                    const docRef = doc(db, "codes", matchedDoc.id);
+                    await updateDoc(docRef, {
+                        isUsed: true
+                    });
+
+                    // السماح بالدخول
+                    document.getElementById('activationModal').style.display = 'none';
+                    localStorage.setItem('isAppActivated', 'true');
+                    localStorage.setItem('userActiveCode', enteredCode);
+                } else {
+                    errorMsg.innerText = "كود التفعيل غير صالح، حاول مرة أخرى.";
+                    errorMsg.style.display = 'block';
+                }
+            } catch (e) {
+                console.error("Error checking code: ", e);
+                errorMsg.innerText = "حدث خطأ في الاتصال بقاعدة البيانات.";
+                errorMsg.style.display = 'block';
+            }
+        };
+    </script>
+
+    <script>
+        window.addEventListener('DOMContentLoaded', () => {
+            if (localStorage.getItem('isAppActivated') === 'true') {
+                document.getElementById('activationModal').style.display = 'none';
+            }
+        });
+
+        function getProvider(type) {
+            switch (type) {
+                case 'googleSat':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://mt1.google.com/vt/lyrs=s&hl=ar&x={x}&y={y}&z={z}', maximumLevel: 20 });
+                case 'googleHybrid':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://mt1.google.com/vt/lyrs=y&hl=ar&x={x}&y={y}&z={z}', maximumLevel: 20 });
+                case 'googleStreets':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://mt1.google.com/vt/lyrs=m&hl=ar&x={x}&y={y}&z={z}', maximumLevel: 20 });
+                case 'esriSat':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', maximumLevel: 19 });
+                case 'esriStreet':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', maximumLevel: 19 });
+                case 'esriTopo':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', maximumLevel: 19 });
+                case 'esriPhysical':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}', maximumLevel: 10 });
+                case 'esriNatGeo':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://services.arcgisonline.com/ArcGIS/rest/services/NatGeo_World_Map/MapServer/tile/{z}/{y}/{x}', maximumLevel: 16 });
+                case 'esriOcean':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://services.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}', maximumLevel: 10 });
+                case 'cartoLight':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png', maximumLevel: 20 });
+                case 'cartoDark':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', maximumLevel: 20 });
+                case 'osm':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png', maximumLevel: 19 });
+                case 'openTopo':
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', subdomains: ['a', 'b', 'c'], maximumLevel: 17 });
+                default:
+                    return new Cesium.UrlTemplateImageryProvider({ url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', maximumLevel: 19 });
+            }
+        }
+
+        const viewer = new Cesium.Viewer('cesiumContainer', {
+            imageryProvider: getProvider('esriSat'),
+            // إلغاء إطار التحديد الأخضر الافتراضي في Cesium
+            selectionIndicator: false,
+            infoBox: false,
+            animation: false, timeline: false, geocoder: false, homeButton: false,
+            sceneModePicker: false, navigationHelpButton: false, baseLayerPicker: false, skyAtmosphere: false,
+            contextOptions: {
+                webgl: {
+                    preserveDrawingBuffer: true
+                }
+            }
+        });
+
+        viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString("#d7e3f4");
+        viewer.imageryLayers.removeAll();
+        viewer.imageryLayers.addImageryProvider(getProvider("esriSat"));
+        if (viewer.cesiumWidget.creditContainer) viewer.cesiumWidget.creditContainer.style.display = "none";
+
+        viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(31.2357, 30.0444, 1500000) });
+
+        const resizeObserver = new ResizeObserver(() => { viewer.resize(); resizeCanvas(); });
+        resizeObserver.observe(document.getElementById('cesiumContainer'));
+
+        function changeMapSource(key) {
+            viewer.imageryLayers.removeAll();
+            viewer.imageryLayers.addImageryProvider(getProvider(key));
+        }
+
+        let placesTreeData = [];
+        let selectedKmlNode = null;
+        let draggedLayerPath = null;
+
+        function getParentListAndIndex(path) {
+            if (!Array.isArray(path) || !path.length) return null;
+            if (path.length === 1) return { list: placesTreeData, index: path[0] };
+            const parent = getNodeByPath(path.slice(0, -1));
+            if (!parent || !Array.isArray(parent.children)) return null;
+            return { list: parent.children, index: path[path.length - 1] };
+        }
+
+        function clearLayerDropIndicators() {
+            document.querySelectorAll('.earth-item.layer-drop-before, .earth-item.layer-drop-after')
+                .forEach(el => el.classList.remove('layer-drop-before', 'layer-drop-after'));
+        }
+
+        function moveLayer(fromPath, toPath, placeAfter = false) {
+            const from = getParentListAndIndex(fromPath);
+            const to = getParentListAndIndex(toPath);
+            if (!from || !to || from.list === to.list && from.index === to.index) return false;
+            const [moved] = from.list.splice(from.index, 1);
+            let targetIndex = to.index;
+            // إذا حذفنا عنصرًا قبله من نفس القائمة، تقل الفهرسة المستهدفة.
+            if (from.list === to.list && from.index < to.index) targetIndex -= 1;
+            if (placeAfter) targetIndex += 1;
+            targetIndex = Math.max(0, Math.min(to.list.length, targetIndex));
+            to.list.splice(targetIndex, 0, moved);
+            return true;
+        }
+
+        function applyPlacesLayerOrder() {
+            // ترتيب العناصر في Places هو ترتيب الطبقات.
+            // نعطي حدود الدول zIndex متناسباً مع ترتيبها عندما تكون GroundPolyline.
+            const applyNode = (node, order) => {
+                if (node && Array.isArray(node.borderEntities)) {
+                    node.borderEntities.forEach(ent => {
+                        if (ent && ent.polyline) {
+                            try { ent.polyline.zIndex = order; } catch (_) {}
+                        }
+                    });
+                }
+                if (node && Array.isArray(node.children)) node.children.forEach((c, i) => applyNode(c, i));
+            };
+            placesTreeData.forEach((node, i) => applyNode(node, i + 1));
+            viewer.scene.requestRender();
+        }
+
+        function handleLayerDragStart(e, path, row) {
+            if (e.target.closest('button, input, select, .places-color-controls')) return;
+            draggedLayerPath = [...path];
+            row.classList.add('dragging-layer');
+            e.dataTransfer.effectAllowed = 'move';
+            try { e.dataTransfer.setData('text/plain', JSON.stringify(path)); } catch (_) {}
+        }
+
+        function handleLayerDragOver(e, path, row) {
+            if (!draggedLayerPath) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (JSON.stringify(path) === JSON.stringify(draggedLayerPath)) return;
+            clearLayerDropIndicators();
+            const rect = row.getBoundingClientRect();
+            if (e.clientY < rect.top + rect.height / 2) row.classList.add('layer-drop-before');
+            else row.classList.add('layer-drop-after');
+        }
+
+        function handleLayerDrop(e, path, row) {
+            e.preventDefault();
+            if (!draggedLayerPath) return;
+            const rect = row.getBoundingClientRect();
+            const placeAfter = e.clientY >= rect.top + rect.height / 2;
+            const moved = moveLayer(draggedLayerPath, path, placeAfter);
+            clearLayerDropIndicators();
+            if (moved) {
+                renderPlacesTree();
+                applyPlacesLayerOrder();
+            }
+            draggedLayerPath = null;
+        }
+
+        function handleLayerDragEnd(row) {
+            row.classList.remove('dragging-layer');
+            clearLayerDropIndicators();
+            draggedLayerPath = null;
+        }
+
+        function renderPlacesTree() {
+            const container = document.getElementById('placesTree');
+            if (placesTreeData.length === 0) {
+                container.innerHTML = '<li style="color: #666666; padding: 5px; text-align: center;">No items</li>';
+                return;
+            }
+            container.innerHTML = '';
+            placesTreeData.forEach((node, nodeIndex) => {
+                const li = document.createElement('li');
+                li.appendChild(createTreeNodeElement(node, [nodeIndex]));
+                container.appendChild(li);
+            });
+            // مزامنة ترتيب الطبقات مع ترتيب Places بعد كل إعادة رسم.
+            try { applyPlacesLayerOrder(); } catch (_) {}
+        }
+
+        function ensurePlacesNodeId(node) {
+            if (!node.__placesColorId) {
+                node.__placesColorId = 'places-node-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+            }
+            return node.__placesColorId;
+        }
+
+        function syncPlacesColorInputs(node) {
+            if (!node) return;
+            const id = ensurePlacesNodeId(node);
+            const line = document.querySelector(`input[data-places-node-id="${id}"][data-color-type="line"]`);
+            const fill = document.querySelector(`input[data-places-node-id="${id}"][data-color-type="fill"]`);
+            if (line) line.value = node._placesLineColor || getNodeColorHex(node, 'line', '#ff0000');
+            if (fill) fill.value = node._placesFillColor || getNodeColorHex(node, 'fill', '#ffff00');
+        }
+
+        function createTreeNodeElement(node, path) {
+            const isFolder = node.children && node.children.length > 0;
+            const nodeId = ensurePlacesNodeId(node);
+            node.__placesPath = path;
+
+            const iconSpan = document.createElement('span');
+            iconSpan.innerHTML = isFolder
+                ? `<svg class="earth-icon" viewBox="0 0 16 16"><path fill="#f39c12" d="M14 4H8L6 2H2C0.9 2 0 2.9 0 4v10c0 1.1 0.9 2 2 2h12c1.1 0 2-0.9 2-2V6c0-1.1-0.9-2-2-2z"/></svg>`
+                : `<svg class="earth-icon" viewBox="0 0 16 16"><path fill="#27ae60" d="M8 0C4.7 0 2 2.7 2 6c0 4.5 6 10 6 10s6-5.5 6-10c0-3.3-2.7-6-6-6zm0 8c-1.1 0-2-0.9-2-2s0.9-2 2-2 2 0.9 2 2-0.9 2-2 2 z"/></svg>`;
+
+            iconSpan.onclick = (e) => {
+                e.stopPropagation();
+                flyToNode(path);
+            };
+
+            const div = document.createElement('div');
+            div.className = 'earth-item layer-draggable';
+            div.draggable = true;
+            div.addEventListener('dragstart', (e) => handleLayerDragStart(e, path, div));
+            div.addEventListener('dragover', (e) => handleLayerDragOver(e, path, div));
+            div.addEventListener('drop', (e) => handleLayerDrop(e, path, div));
+            div.addEventListener('dragend', () => handleLayerDragEnd(div));
+
+            const leftDiv = document.createElement('div');
+            leftDiv.className = 'earth-item-left';
+
+            const dragHandle = document.createElement('span');
+            dragHandle.className = 'layer-drag-handle';
+            dragHandle.title = 'اسحب الطبقة لأعلى أو لأسفل لترتيبها';
+            dragHandle.textContent = '⋮⋮';
+            dragHandle.addEventListener('mousedown', e => e.stopPropagation());
+            leftDiv.appendChild(dragHandle);
+
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = node.visible !== false;
+            checkbox.onclick = (e) => {
+                e.stopPropagation();
+                toggleNodeVisibility(path, e.target.checked);
+            };
+
+            const labelSpan = document.createElement('span');
+            labelSpan.className = 'earth-label';
+            labelSpan.title = node.name;
+            labelSpan.innerText = node.name;
+            labelSpan.onclick = () => {
+                selectPlacesNode(node, path, div);
+            };
+
+            leftDiv.appendChild(checkbox);
+            leftDiv.appendChild(iconSpan);
+            leftDiv.appendChild(labelSpan);
+
+            // أدوات ألوان مباشرة داخل Places مثل Google Earth Pro
+            // لا نستخدم زر منفصل؛ اللون موجود بجانب كل ملف/مكان.
+            const colorBox = document.createElement('div');
+            colorBox.className = 'places-color-controls';
+            colorBox.title = 'تغيير ألوان هذا الملف/المكان';
+
+            const lineColorInput = document.createElement('input');
+            lineColorInput.type = 'color';
+            lineColorInput.className = 'places-color-input';
+            lineColorInput.title = 'لون الخط / الحدود';
+            lineColorInput.dataset.placesNodeId = nodeId;
+            lineColorInput.dataset.colorType = 'line';
+            lineColorInput.value = node._placesLineColor || getNodeColorHex(node, 'line', '#ff0000');
+
+            const fillColorInput = document.createElement('input');
+            fillColorInput.type = 'color';
+            fillColorInput.className = 'places-color-input';
+            fillColorInput.title = 'لون التعبئة / النقطة';
+            fillColorInput.dataset.placesNodeId = nodeId;
+            fillColorInput.dataset.colorType = 'fill';
+            fillColorInput.value = node._placesFillColor || getNodeColorHex(node, 'fill', '#ffff00');
+
+            lineColorInput.addEventListener('click', e => e.stopPropagation());
+            fillColorInput.addEventListener('click', e => e.stopPropagation());
+
+            lineColorInput.addEventListener('input', e => {
+                e.stopPropagation();
+                selectPlacesNode(node, null, div);
+                node._placesLineColor = e.target.value;
+                applyQuickKmlColor(node, 'line', e.target.value);
+                updateKmlStylePanel(node);
+                syncPlacesColorInputs(node);
+            });
+
+            fillColorInput.addEventListener('input', e => {
+                e.stopPropagation();
+                selectPlacesNode(node, null, div);
+                node._placesFillColor = e.target.value;
+                applyQuickKmlColor(node, 'fill', e.target.value);
+                updateKmlStylePanel(node);
+                syncPlacesColorInputs(node);
+            });
+
+            colorBox.appendChild(lineColorInput);
+            colorBox.appendChild(fillColorInput);
+
+            const deleteBtn = document.createElement('button');
+            deleteBtn.className = 'delete-btn';
+            deleteBtn.innerText = 'حذف';
+            deleteBtn.onclick = (e) => {
+                e.stopPropagation();
+                deleteNode(path);
+            };
+
+            div.appendChild(leftDiv);
+            div.appendChild(colorBox);
+            div.appendChild(deleteBtn);
+
+            const wrapper = document.createElement('div');
+            wrapper.appendChild(div);
+
+            if (isFolder) {
+                const ul = document.createElement('ul');
+                node.children.forEach((child, childIndex) => {
+                    const childLi = document.createElement('li');
+                    childLi.appendChild(createTreeNodeElement(child, [...path, childIndex]));
+                    ul.appendChild(childLi);
+                });
+                wrapper.appendChild(ul);
+            }
+
+            return wrapper;
+        }
+
+        function getNodeByPath(path) {
+            let current = placesTreeData[path[0]];
+            for (let i = 1; i < path.length; i++) {
+                current = current.children[path[i]];
+            }
+            return current;
+        }
+
+        function deleteNode(path) {
+            if (path.length === 1) {
+                const index = path[0];
+                const node = placesTreeData[index];
+                removeNodeVisuals(node);
+                placesTreeData.splice(index, 1);
+            } else {
+                const parentPath = path.slice(0, -1);
+                const childIndex = path[path.length - 1];
+                const parentNode = getNodeByPath(parentPath);
+                const node = parentNode.children[childIndex];
+                removeNodeVisuals(node);
+                parentNode.children.splice(childIndex, 1);
+            }
+            renderPlacesTree();
+        }
+
+        function removeNodeVisuals(node) {
+            if (node.entity) viewer.entities.remove(node.entity);
+            if (node.entities && Array.isArray(node.entities)) {
+                node.entities.forEach(ent => viewer.entities.remove(ent));
+            }
+            if (node.dataSource) viewer.dataSources.remove(node.dataSource);
+            if (node.deleteCallback) node.deleteCallback();
+
+            if (node.children) {
+                node.children.forEach(child => removeNodeVisuals(child));
+            }
+        }
+
+        function applyNodeVisibility(node, isVisible) {
+            if (node.entity) node.entity.show = isVisible;
+            if (node.entities && Array.isArray(node.entities)) {
+                node.entities.forEach(ent => ent.show = isVisible);
+            }
+            if (node.dataSource) node.dataSource.show = isVisible;
+            if (node.setCustomVisible) node.setCustomVisible(isVisible);
+        }
+
+        function toggleNodeVisibility(path, isVisible) {
+            const node = getNodeByPath(path);
+            if (!node) return;
+            node.visible = isVisible;
+
+            applyNodeVisibility(node, isVisible);
+
+            if (node.children) {
+                function setChildrenVisibility(childrenList, vis) {
+                    childrenList.forEach(child => {
+                        child.visible = vis;
+                        applyNodeVisibility(child, vis);
+                        if (child.children) setChildrenVisibility(child.children, vis);
+                    });
+                }
+                setChildrenVisibility(node.children, isVisible);
+            }
+        }
+
+        function flyToNode(path) {
+            const node = getNodeByPath(path);
+            if (!node) return;
+
+            // عند الضغط على دولة/قارة/منطقة متعددة الأجزاء، اجعل Cesium
+            // يحسب نطاق العرض من جميع الـ entities الفعلية المرسومة.
+            // هذا يمنع الانتقال إلى جزء واحد فقط من الدولة (خصوصاً MultiPolygon).
+            if (node.entities && node.entities.length > 0) {
+                viewer.flyTo(node.entities, { duration: 2.5 });
+                return;
+            }
+
+            if (node.dataSource) {
+                const dataSourceEntities = node.dataSource.entities?.values || [];
+                if (dataSourceEntities.length > 0) {
+                    viewer.flyTo(dataSourceEntities, { duration: 2.5 });
+                    return;
+                }
+                viewer.flyTo(node.dataSource, { duration: 2.5 });
+                return;
+            }
+
+            if (node.entity) {
+                viewer.flyTo(node.entity, { duration: 2.5 });
+                return;
+            }
+
+            if (node.children && node.children.length > 0) {
+                let collectedEntities = [];
+                function collectEntities(subNode) {
+                    if (subNode.entity) collectedEntities.push(subNode.entity);
+                    if (subNode.entities) collectedEntities.push(...subNode.entities);
+                    if (subNode.children) subNode.children.forEach(collectEntities);
+                }
+                node.children.forEach(collectEntities);
+
+                if (collectedEntities.length > 0) {
+                    viewer.flyTo(collectedEntities, { duration: 2.5 });
+                    return;
+                }
+            }
+
+            if (node.flyCallback) {
+                node.flyCallback();
+            }
+        }
+
+        function clearAllPlaces() {
+            placesTreeData.forEach(node => removeNodeVisuals(node));
+            placesTreeData = [];
+            clearAll();
+            renderPlacesTree();
+        }
+
+        // بحث جغرافي قريب من طريقة GEOlayers 3:
+        // 1) القارات من طبقة قارات مستقلة.
+        // 2) الدول من Natural Earth.
+        // 3) المدن/الأماكن عبر Nominatim كبديل.
+        let naturalEarthCountriesPromise = null;
+        let worldContinentsPromise = null;
+        // البحث في المحافظات/الولايات/المقاطعات والدوائر الإدارية.
+        // geoBoundaries يوفر ADM1 وADM2 وADM3... على مستوى العالم.
+        const geoBoundariesMetaCache = new Map();
+        const geoBoundariesDataCache = new Map();
+        let egyptGovernoratesPromise = null;
+
+        const adminKeywordRules = [
+            // المستوى الإداري الأول: المحافظات وما يعادلها.
+            { level: 'ADM1', words: ['محافظات', 'محافظة', 'ولايات', 'ولاية', 'أقاليم', 'إقليم', 'regions', 'region', 'states', 'state', 'provinces', 'province', 'wilaya', 'governorates', 'governorate'] },
+
+            // المستوى الإداري الثاني: المراكز والأقسام وما يعادلها.
+            // في مصر يمكن أن تظهر المراكز والأقسام تحت ADM2 حسب مصدر الحدود.
+            { level: 'ADM2', words: [
+                'مراكز', 'مركز', 'المرکز', 'مركزا', 'مركزاً',
+                'اقسام', 'أقسام', 'قسم', 'القسم',
+                'مقاطعات', 'مقاطعة', 'مديريات', 'مديرية', 'أقضية', 'قضاء',
+                'districts', 'district', 'counties', 'county',
+                'municipalities', 'municipality',
+                'centers', 'center', 'qisms', 'qism', 'departments', 'department'
+            ] },
+
+            // المستوى الإداري الثالث: الشيخات وما يعادلها.
+            { level: 'ADM3', words: [
+                'شيخات', 'شيخة', 'الشياخات', 'شياخة', 'الشياخة',
+                'شياخات', 'shiyakhat', 'shiyakha', 'sheyakhat', 'sheyakha',
+                'subdistricts', 'subdistrict', 'communes', 'commune'
+            ] }
+        ];
+
+        function getAdminLevelHint(query) {
+            const q = normalizeSearchText(query);
+            for (const rule of adminKeywordRules) {
+                if (rule.words.some(w => q.includes(normalizeSearchText(w)))) return rule.level;
+            }
+            return null;
+        }
+
+        function stripAdminKeywords(query) {
+            let q = String(query || '');
+            for (const rule of adminKeywordRules) {
+                for (const w of rule.words) {
+                    q = q.replace(new RegExp('(^|\\s)' + w.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&') + '(?=\\s|$)', 'ig'), ' ');
+                    q = q.replace(new RegExp(w.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&'), 'ig'), ' ');
+                }
+            }
+            return q.replace(/[،,;]+/g, ' ').replace(/\\s+/g, ' ').trim();
+        }
+
+        function findCountryByQuery(query, world) {
+            const q = normalizeSearchText(query);
+            const features = world?.features || [];
+            let best = null;
+            let bestScore = 0;
+            for (const f of features) {
+                const p = f.properties || {};
+                const names = [p.NAME, p.NAME_EN, p.NAME_AR, p.ADMIN, p.SOVEREIGNT, p.NAME_LONG, p.NAME_ALT]
+                    .filter(Boolean).map(normalizeSearchText);
+                for (const n of names) {
+                    let score = 0;
+                    if (n === q) score = 100;
+                    else if (n.includes(q) || q.includes(n)) score = 80;
+                    if (score > bestScore) { bestScore = score; best = f; }
+                }
+            }
+            return best;
+        }
+
+        // مصدر الحدود المعتمد: QuickMapTools / geoBoundaries.
+        // QuickMapTools يعتمد على geoBoundaries ويوفر Full-resolution GeoJSON.
+        // نستخدم الـ API الحالي ونأخذ gjDownloadURL (النسخة الكاملة) وليس simplifiedGeometryGeoJSON.
+        async function loadGeoBoundaryLayer(iso3, level='ADM1') {
+            const cleanIso3 = String(iso3 || '').toUpperCase().trim();
+            const cleanLevel = String(level || 'ADM1').toUpperCase().trim();
+            const key = `${cleanIso3}-${cleanLevel}`;
+            if (geoBoundariesDataCache.has(key)) return geoBoundariesDataCache.get(key);
+
+            const promise = (async () => {
+                const metaUrl = `https://www.geoboundaries.org/api/current/gbOpen/${encodeURIComponent(cleanIso3)}/${encodeURIComponent(cleanLevel)}/`;
+                const metaResponse = await fetch(metaUrl, { cache: 'no-store' });
+                if (!metaResponse.ok) throw new Error('geoBoundaries API HTTP ' + metaResponse.status);
+
+                const meta = await metaResponse.json();
+                geoBoundariesMetaCache.set(key, meta);
+
+                // QuickMapTools يعرض Full-resolution GeoJSON من geoBoundaries.
+                let url = meta.gjDownloadURL;
+                if (!url) throw new Error('No full-resolution GeoJSON URL for ' + key);
+
+                // geoBoundaries الحالي يعيد أحيانًا رابط GitHub من نوع /raw/؛
+                // هذا الرابط قد يفشل داخل المتصفح بسبب CORS أو Git LFS.
+                // نحوله إلى Media GitHub الذي يقدم الملف الخام مباشرة للمتصفح.
+                if (url.includes('github.com/wmgeolab/geoBoundaries/raw/')) {
+                    url = url.replace(
+                        'https://github.com/wmgeolab/geoBoundaries/raw/',
+                        'https://media.githubusercontent.com/media/wmgeolab/geoBoundaries/'
+                    );
+                }
+
+                let geoResponse = await fetch(url, { cache: 'no-store' });
+                // fallback إضافي إلى raw.githubusercontent إذا تعذر Media GitHub.
+                if (!geoResponse.ok && url.includes('media.githubusercontent.com/media/wmgeolab/geoBoundaries/')) {
+                    const rawUrl = url.replace(
+                        'https://media.githubusercontent.com/media/wmgeolab/geoBoundaries/',
+                        'https://raw.githubusercontent.com/wmgeolab/geoBoundaries/'
+                    );
+                    geoResponse = await fetch(rawUrl, { cache: 'no-store' });
+                }
+                if (!geoResponse.ok) throw new Error('geoBoundaries GeoJSON HTTP ' + geoResponse.status);
+
+                const data = await geoResponse.json();
+                if (!data || !Array.isArray(data.features) || !data.features.length) {
+                    throw new Error('Empty geoBoundaries layer: ' + key);
+                }
+                return data;
+            })();
+
+            geoBoundariesDataCache.set(key, promise);
+            return promise;
+        }
+
+        const countryIso3Aliases = {
+            'مصر': 'EGY', 'مصر العربية': 'EGY', 'egypt': 'EGY', 'egyptian': 'EGY',
+            'المملكة العربية السعودية': 'SAU', 'السعودية': 'SAU', 'saudi arabia': 'SAU',
+            'الإمارات': 'ARE', 'الامارات': 'ARE', 'united arab emirates': 'ARE',
+            'العراق': 'IRQ', 'iraq': 'IRQ', 'الأردن': 'JOR', 'jordan': 'JOR',
+            'سوريا': 'SYR', 'syria': 'SYR', 'لبنان': 'LBN', 'lebanon': 'LBN',
+            'فلسطين': 'PSE', 'palestine': 'PSE', 'ليبيا': 'LBY', 'libya': 'LBY',
+            'السودان': 'SDN', 'sudan': 'SDN', 'الجزائر': 'DZA', 'algeria': 'DZA',
+            'المغرب': 'MAR', 'morocco': 'MAR', 'تونس': 'TUN', 'tunisia': 'TUN',
+            'الولايات المتحدة': 'USA', 'امريكا': 'USA', 'أمريكا': 'USA', 'united states': 'USA', 'usa': 'USA',
+            'كندا': 'CAN', 'canada': 'CAN', 'أستراليا': 'AUS', 'australia': 'AUS',
+            'الهند': 'IND', 'india': 'IND', 'الصين': 'CHN', 'china': 'CHN',
+            'روسيا': 'RUS', 'russia': 'RUS', 'البرازيل': 'BRA', 'brazil': 'BRA',
+            'المكسيك': 'MEX', 'mexico': 'MEX', 'ألمانيا': 'DEU', 'germany': 'DEU',
+            'فرنسا': 'FRA', 'france': 'FRA', 'إيطاليا': 'ITA', 'italy': 'ITA',
+            'إسبانيا': 'ESP', 'spain': 'ESP', 'تركيا': 'TUR', 'turkey': 'TUR'
+        };
+
+        function getCountryIso3Fallback(query) {
+            const q = normalizeSearchText(query);
+            for (const [name, iso3] of Object.entries(countryIso3Aliases)) {
+                if (normalizeSearchText(name) === q) return iso3;
+            }
+            return null;
+        }
+
+        function getAdminUnitName(feature) {
+            const p = feature?.properties || {};
+            return p.shapeName || p.NAME_1 || p.NAME_2 || p.name || p.NAME || p.adminName || p.locality || 'Administrative area';
+        }
+
+        function adminFeatureMatches(feature, query) {
+            const q = normalizeSearchText(query);
+            const p = feature?.properties || {};
+            const names = [p.shapeName, p.shapeName_en, p.shapeName_ar, p.NAME_1, p.NAME_2, p.name, p.NAME, p.adminName, p.NAME_EN, p.NAME_AR, p.VARNAME_1, p.VARNAME_2]
+                .filter(Boolean).map(normalizeSearchText);
+            return names.some(n => n === q || n.includes(q) || q.includes(n));
+        }
+
+        function searchAdministrativeResults(features, level, query, countryName, options={}) {
+            const box = document.getElementById('placesSearchResults');
+            const status = document.getElementById('placesSearchStatus');
+            const showAll = !!options.showAll;
+            let matched = showAll ? features.slice(0, 250) : features.filter(f => adminFeatureMatches(f, query)).slice(0, 20);
+            if (!matched.length) return false;
+
+            const levelLabel = level === 'ADM1'
+                ? 'المحافظات / المستوى الإداري الأول'
+                : level === 'ADM2'
+                    ? 'المراكز والأقسام / المستوى الإداري الثاني'
+                    : level === 'ADM3'
+                        ? 'الشيخات / المستوى الإداري الثالث'
+                        : `المستوى الإداري ${String(level).replace('ADM', '')}`;
+
+            status.textContent = showAll
+                ? `نتائج ${levelLabel} في ${countryName} — اختر «رسم»:`
+                : `نتائج ${levelLabel} — اختر «رسم»:`;
+            status.style.color = '#198754';
+            matched.forEach(feature => {
+                const name = getAdminUnitName(feature);
+                const item = document.createElement('div');
+                item.className = 'places-search-result';
+                const resultLevelLabel = level === 'ADM1'
+                    ? 'محافظة'
+                    : level === 'ADM2'
+                        ? 'مركز / قسم'
+                        : level === 'ADM3'
+                            ? 'شيخة'
+                            : `إداري ${String(level).replace('ADM', '')}`;
+
+                item.innerHTML = '<span class="result-icon">🗺️</span>' +
+                    '<div class="result-text"><div class="result-name">' + escapeHtml(name) + '</div>' +
+                    '<div class="result-address">' + escapeHtml(countryName || '') + ' · ' + escapeHtml(resultLevelLabel) + '</div></div>' +
+                    '<button class="places-draw-result">رسم</button>';
+                // للولايات السودانية، ابدأ تحميل حدود السودان الأم في الخلفية؛
+                // هذا يجعل إصلاح البحر الأحمر جاهزاً عند الضغط على «رسم».
+                if (String(countryName || '').toLowerCase().includes('sudan') || countryName === 'السودان') {
+                    loadGeoBoundaryLayer('SDN', 'ADM0').catch(() => {});
+                }
+                const draw = (ev) => { if (ev) ev.stopPropagation(); drawAdministrativeBoundary(feature, name, level, countryName); };
+                item.querySelector('.places-draw-result').onclick = draw;
+                item.onclick = draw;
+                box.appendChild(item);
+            });
+            return true;
+        }
+
+        // مصدر ثابت لمحافظات مصر فقط، لأن ملفات geoBoundaries الحالية تُخزّن عبر Git LFS
+        // وقد يرجع raw.githubusercontent.com مؤشّر LFS بدل GeoJSON داخل المتصفح.
+        // هذا الملف مبني من Natural Earth ويحتوي على محافظات مصر كـ GeoJSON.
+        async function loadEgyptGovernorates() {
+            if (!egyptGovernoratesPromise) {
+                egyptGovernoratesPromise = fetch('https://gist.githubusercontent.com/mohdali/662bf79127f6e068ed6815c06f92bfb5/raw/governate.json', { cache: 'no-store' })
+                    .then(r => { if (!r.ok) throw new Error('Egypt governorates HTTP ' + r.status); return r.json(); })
+                    .then(data => {
+                        if (!data || !Array.isArray(data.features) || !data.features.length) throw new Error('Empty Egypt governorates layer');
+                        return data;
+                    });
+            }
+            return egyptGovernoratesPromise;
+        }
+
+        const egyptGovernorateArabic = {
+            'Cairo': 'القاهرة', 'Giza': 'الجيزة', 'Qalyubia': 'القليوبية', 'Alexandria': 'الإسكندرية',
+            'Beheira': 'البحيرة', 'Matruh': 'مطروح', 'Damietta': 'دمياط', 'Dakahlia': 'الدقهلية',
+            'Kafr el-Sheikh': 'كفر الشيخ', 'Gharbia': 'الغربية', 'Monufia': 'المنوفية', 'Sharqia': 'الشرقية',
+            'Ismailia': 'الإسماعيلية', 'Suez': 'السويس', 'Port Said': 'بورسعيد', 'North Sinai': 'شمال سيناء',
+            'South Sinai': 'جنوب سيناء', 'Faiyum': 'الفيوم', 'Fayoum': 'الفيوم', 'Beni Suef': 'بني سويف',
+            'Minya': 'المنيا', 'Assiut': 'أسيوط', 'Sohag': 'سوهاج', 'Qena': 'قنا', 'Luxor': 'الأقصر',
+            'Aswan': 'أسوان', 'Red Sea': 'البحر الأحمر', 'New Valley': 'الوادي الجديد',
+            'Al Gharbiyah': 'الغربية', 'Al Minufiyah': 'المنوفية', 'Ad Daqahliyah': 'الدقهلية',
+            'Al Qahirah': 'القاهرة', 'Al Jizah': 'الجيزة'
+        };
+
+        function egyptGovernorateDisplayName(feature) {
+            const p = feature?.properties || {};
+            const en = p.name || p.NAME_1 || p.NAME || p.shapeName || p.adminName || 'Governorate';
+            return egyptGovernorateArabic[en] || en;
+        }
+
+        function searchEgyptGovernorates(query, box, status) {
+            const q = normalizeSearchText(query);
+            const isEgyptGovernorates = q.includes(normalizeSearchText('محافظات مصر')) ||
+                q.includes(normalizeSearchText('محافظات جمهورية مصر')) ||
+                q === normalizeSearchText('مصر محافظات') ||
+                q === normalizeSearchText('egypt governorates') ||
+                q === normalizeSearchText('egypt provinces') ||
+                q === normalizeSearchText('egypt states');
+            return isEgyptGovernorates;
+        }
+
+        async function showEgyptGovernoratesResults(box, status) {
+            const data = await loadEgyptGovernorates();
+            const features = data.features || [];
+            if (!features.length) return false;
+            status.textContent = 'محافظات مصر — اختر «رسم»:';
+            status.style.color = '#198754';
+            box.innerHTML = '';
+            features.forEach(feature => {
+                const p = feature.properties || {};
+                const en = p.name || p.NAME_1 || p.NAME || p.shapeName || p.adminName || 'Governorate';
+                const ar = egyptGovernorateArabic[en] || en;
+                const item = document.createElement('div');
+                item.className = 'places-search-result';
+                item.innerHTML = '<span class="result-icon">🗺️</span>' +
+                    '<div class="result-text"><div class="result-name">' + escapeHtml(ar) + '</div>' +
+                    '<div class="result-address">' + escapeHtml(en) + ' · محافظة مصر</div></div>' +
+                    '<button class="places-draw-result">رسم</button>';
+                const draw = (ev) => {
+                    if (ev) ev.stopPropagation();
+                    drawAdministrativeBoundary(feature, ar, 'ADM1', 'مصر');
+                };
+                item.querySelector('.places-draw-result').onclick = draw;
+                item.onclick = draw;
+                box.appendChild(item);
+            });
+            return true;
+        }
+
+        async function searchAdministrativeUnits(query) {
+            const box = document.getElementById('placesSearchResults');
+            const status = document.getElementById('placesSearchStatus');
+
+            // إصلاح مباشر لبحث «محافظات مصر»: لا نمرره إلى بحث الدولة.
+            if (searchEgyptGovernorates(query, box, status)) {
+                try {
+                    return await showEgyptGovernoratesResults(box, status);
+                } catch (e) {
+                    console.warn('Egypt governorates source failed:', e);
+                }
+            }
+
+            const levelHint = getAdminLevelHint(query);
+            const stripped = stripAdminKeywords(query).replace(/^في\s+/i, '').trim();
+            let world;
+            try { world = await loadNaturalEarthCountries(); } catch (_) { world = null; }
+
+            // صيغة مثل: محافظات مصر / مقاطعات الولايات المتحدة.
+            // إذا كانت العبارة تحتوي على اسم دولة عربي، نعتمد على قاموس ISO3 مباشرة.
+            if (levelHint && stripped) {
+                let country = world ? findCountryByQuery(stripped, world) : null;
+                const p = country?.properties || {};
+                const iso3 = p.ADM0_A3 || p.ISO_A3 || p.SOV_A3 || p.GU_A3 || getCountryIso3Fallback(stripped);
+                const countryName = p.NAME_AR || p.NAME || p.ADMIN || stripped;
+                if (iso3) {
+                    try {
+                        const data = await loadGeoBoundaryLayer(iso3, levelHint);
+                        const features = data.features || [];
+                        const done = searchAdministrativeResults(features, levelHint, stripped, countryName, { showAll: true });
+                        if (done) return true;
+                    } catch (e) {
+                        console.warn('geoBoundaries admin layer failed:', e);
+                        // نكمل إلى Nominatim بدل إيقاف البحث بالكامل.
+                    }
+                }
+            }
+
+            // بحث مباشر عن محافظة/ولاية/مقاطعة مثل: California أو القاهرة.
+            // لو كانت العبارة اسم دولة فقط، لا نُرسلها إلى Nominatim هنا؛
+            // لأن Nominatim قد يعيد الدولة كعنصر إداري ويمنع مسار بحث الدول.
+            if (!levelHint && stripped && world) {
+                const countryOnly = findCountryByQuery(stripped, world);
+                if (countryOnly) return false;
+            }
+            const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&namedetails=1&limit=8&q=' + encodeURIComponent(query);
+            const response = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            if (!response.ok) throw new Error('Nominatim HTTP ' + response.status);
+            const results = await response.json();
+            const adminCandidates = results.filter(r => r.type === 'administrative' || r.class === 'boundary' || (r.address && (r.address.state || r.address.province || r.address.county)));
+            for (const r of adminCandidates) {
+                const cc = String(r.address?.country_code || '').toUpperCase();
+                if (!cc) continue;
+                const worldData = world || await loadNaturalEarthCountries();
+                const country = (worldData.features || []).find(f => String(f.properties?.ISO_A2 || '').toUpperCase() === cc || String(f.properties?.ISO_A2_EH || '').toUpperCase() === cc);
+                const iso3 = country?.properties?.ADM0_A3 || country?.properties?.ISO_A3 || country?.properties?.SOV_A3;
+                if (!iso3) continue;
+                const countryName = country?.properties?.NAME_AR || country?.properties?.NAME || country?.properties?.ADMIN || r.address?.country || '';
+                const level = levelHint || (
+                    r.address?.municipality || r.address?.town || r.address?.county
+                        ? 'ADM2'
+                        : 'ADM1'
+                );
+                const data = await loadGeoBoundaryLayer(iso3, level);
+                const features = data.features || [];
+                const matchQuery = r.name || stripped || query;
+                if (searchAdministrativeResults(features, level, matchQuery, countryName, { showAll: false })) return true;
+            }
+            return false;
+        }
+
+        async function drawAdministrativeBoundary(feature, overrideName, level='ADM1', countryName='') {
+            const p = feature.properties || {};
+            const name = overrideName || getAdminUnitName(feature);
+
+            // إصلاح خاص بولاية البحر الأحمر في السودان:
+            // بعض بيانات ADM1 تضع مثلث حلايب/شلاتين داخل ولاية البحر الأحمر.
+            // عند رسم السودان بالطريقة التي يعتمدها التطبيق، نريد أن تتوقف
+            // الولاية عند خط 22° شمالاً حتى لا يظهر أي جزء منها داخل مصر.
+            let geometryForDrawing = feature.geometry;
+            const countryText = String(countryName || '').trim().toLowerCase();
+            const nameText = String(name || '').trim().toLowerCase();
+            const isSudan = countryText === 'السودان' || countryText === 'sudan' || countryText.includes('sudan');
+            const isRedSea = nameText === 'البحر الأحمر' || nameText === 'البحر الاحمر' || nameText === 'red sea' || nameText.includes('red sea');
+
+            if (level === 'ADM1' && isSudan && isRedSea && window.turf && typeof turf.intersect === 'function') {
+                /*
+                 * إصلاح أدق لولاية البحر الأحمر السودانية:
+                 * نجعل حدودها تابعة تماماً لحدود السودان التي يعرضها التطبيق.
+                 * نقص حدود السودان عند 22°N أولاً، ثم نعمل INTERSECTION بين
+                 * الولاية وحدود السودان المعروضة. بهذا لا يمكن لأي جزء من
+                 * الولاية أن يظهر داخل الجزء المصري.
+                 */
+                try {
+                    const stateFeature = {
+                        type: 'Feature',
+                        properties: { ...(p || {}) },
+                        geometry: geometryForDrawing
+                    };
+
+                    // استخدم نفس كاش geoBoundaries الموجود في التطبيق بدل إعادة
+                    // تحميل Metadata + GeoJSON مرة ثانية عند كل ضغطة على «رسم».
+                    const countryData = await loadGeoBoundaryLayer('SDN', 'ADM0');
+                    const sudanFeature = countryData.features?.[0];
+                    if (!sudanFeature?.geometry) throw new Error('Empty SDN ADM0 geometry');
+
+                    // نفس قاعدة رسم السودان المستخدمة في ADM0: لا نرسم شمال 22°N.
+                    const northOf22 = turf.polygon([[
+                        [-180, 22], [180, 22], [180, 90], [-180, 90], [-180, 22]
+                    ]]);
+                    const sudanClipped = turf.difference(turf.featureCollection([{
+                        type: 'Feature',
+                        properties: { ...(sudanFeature.properties || {}) },
+                        geometry: sudanFeature.geometry
+                    }, northOf22]));
+
+                    if (!sudanClipped?.geometry) throw new Error('Could not clip SDN ADM0');
+
+                    const clippedState = turf.intersect(
+                        turf.featureCollection([stateFeature, sudanClipped])
+                    );
+                    if (clippedState?.geometry) {
+                        geometryForDrawing = clippedState.geometry;
+                    } else {
+                        console.warn('Red Sea state has no intersection with displayed Sudan boundary.');
+                        geometryForDrawing = null;
+                    }
+                } catch (clipError) {
+                    console.warn('تعذر ضبط ولاية البحر الأحمر داخل حدود السودان المعروضة:', clipError);
+                }
+            }
+
+            const geojson = { type: 'Feature', properties: p, geometry: geometryForDrawing };
+            const lineColor = Cesium.Color.RED;
+            const fillColor = Cesium.Color.RED.withAlpha(0.20);
+            Cesium.GeoJsonDataSource.load(geojson, { stroke: lineColor, fill: fillColor, strokeWidth: 3, clampToGround: true }).then(ds => {
+                viewer.dataSources.add(ds);
+                const polygonEntities = ds.entities.values.slice();
+                const borderEntities = [];
+                const geometry = geometryForDrawing || feature.geometry || {};
+                const addRing = ring => {
+                    if (!Array.isArray(ring) || ring.length < 2) return;
+                    const positions = ring.filter(pos => Array.isArray(pos) && pos.length >= 2).map(pos => Cesium.Cartesian3.fromDegrees(Number(pos[0]), Number(pos[1])));
+                    if (positions.length < 2) return;
+                    if (!Cesium.Cartesian3.equals(positions[0], positions[positions.length - 1])) positions.push(positions[0]);
+                    borderEntities.push(viewer.entities.add({
+                        name: name + ' - حدود',
+                        polyline: { positions, width: 4, material: lineColor, clampToGround: true, arcType: Cesium.ArcType.GEODESIC }
+                    }));
+                };
+                if (geometry.type === 'Polygon') (geometry.coordinates || []).forEach(addRing);
+                else if (geometry.type === 'MultiPolygon') (geometry.coordinates || []).forEach(poly => (poly || []).forEach(addRing));
+                const entities = polygonEntities.concat(borderEntities);
+                const node = {
+                    name,
+                    visible: true,
+                    dataSource: ds,
+                    entity: polygonEntities[0] || borderEntities[0] || null,
+                    entities,
+                    borderEntities,
+                    children: [],
+                    _placesLineColor: '#ff0000',
+                    _placesFillColor: '#ff0000',
+                    adminLevel: level,
+                    countryName,
+                    flyCallback: () => viewer.flyTo(entities, { duration: 0.8 }),
+                    deleteCallback: () => { viewer.dataSources.remove(ds, true); borderEntities.forEach(e => viewer.entities.remove(e)); }
+                };
+                placesTreeData.push(node);
+                renderPlacesTree();
+                viewer.flyTo(entities, { duration: 0.8 });
+                document.getElementById('placesSearchResults').innerHTML = '';
+                document.getElementById('placesSearchStatus').textContent = 'تم رسم «' + name + '» وإضافتها إلى Places.';
+                document.getElementById('placesSearchStatus').style.color = '#198754';
+            }).catch(err => {
+                console.error(err);
+                document.getElementById('placesSearchStatus').textContent = 'تعذر رسم حدود المنطقة الإدارية.';
+                document.getElementById('placesSearchStatus').style.color = '#c00';
+            });
+        }
+
+
+        // فهرس أسماء الدول فقط؛ لا تُستخدم هندسته لرسم حدود الدول.
+        function loadNaturalEarthCountries() {
+            if (!naturalEarthCountriesPromise) {
+                naturalEarthCountriesPromise = fetch('https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson')
+                    .then(r => { if (!r.ok) throw new Error('Natural Earth HTTP ' + r.status); return r.json(); });
+            }
+            return naturalEarthCountriesPromise;
+        }
+
+        async function loadWorldContinents() {
+            // نبني القارات من بيانات Natural Earth 10m نفسها بدل طبقة قارات مبسطة.
+            // هذا يعطي حدوداً أدق بكثير لأن القارة تُكوَّن من جميع دولها ثم تُدمج
+            // هندسياً (dissolve/union) لإزالة الحدود الداخلية بين الدول.
+            if (!worldContinentsPromise) {
+                worldContinentsPromise = loadNaturalEarthCountries().then(world => {
+                    if (!window.turf || typeof turf.union !== 'function') {
+                        throw new Error('Turf.js union is unavailable');
+                    }
+
+                    const groups = new Map();
+                    (world.features || []).forEach(feature => {
+                        const p = feature.properties || {};
+                        const continent = String(p.CONTINENT || p.continent || '').trim();
+                        if (!continent || !feature.geometry) return;
+                        if (!groups.has(continent)) groups.set(continent, []);
+                        groups.get(continent).push(feature);
+                    });
+
+                    const features = [];
+                    for (const [continent, members] of groups.entries()) {
+                        const polygons = members.filter(f =>
+                            f.geometry && (f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon')
+                        );
+                        if (!polygons.length) continue;
+
+                        let merged = null;
+                        try {
+                            // Turf 7.x يدعم Union على FeatureCollection ويعيد Polygon/MultiPolygon.
+                            merged = turf.union(turf.featureCollection(polygons));
+                        } catch (err) {
+                            console.warn('Continent union failed, using individual polygons:', continent, err);
+                        }
+
+                        if (merged && merged.geometry) {
+                            merged.properties = { continent, name: continent };
+                            features.push(merged);
+                        } else {
+                            // fallback نادر: لا نفقد القارة حتى لو فشل union.
+                            polygons.forEach(f => {
+                                const copy = JSON.parse(JSON.stringify(f));
+                                copy.properties = { ...(copy.properties || {}), continent, name: continent };
+                                features.push(copy);
+                            });
+                        }
+                    }
+
+                    return turf.featureCollection(features);
+                });
+            }
+            return worldContinentsPromise;
+        }
+
+        function normalizeSearchText(v) {
+            return String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').trim();
+        }
+
+        const continentAliases = {
+            'africa': ['africa', 'افريقيا', 'أفريقيا'],
+            'antarctica': ['antarctica', 'انترارتيكا', 'القاره القطبيه الجنوبيه', 'القارة القطبية الجنوبية'],
+            'asia': ['asia', 'اسيا', 'آسيا'],
+            'europe': ['europe', 'اوروبا', 'أوروبا'],
+            'north america': ['north america', 'northamerica', 'امريكا الشماليه', 'أمريكا الشمالية'],
+            'south america': ['south america', 'southamerica', 'امريكا الجنوبيه', 'أمريكا الجنوبية'],
+            'oceania': ['oceania', 'اوقيانوسيا', 'أوقيانوسيا', 'استراليا', 'أستراليا', 'australia']
+        };
+
+        const continentArabicNames = {
+            'africa': 'أفريقيا',
+            'antarctica': 'القارة القطبية الجنوبية',
+            'asia': 'آسيا',
+            'europe': 'أوروبا',
+            'north america': 'أمريكا الشمالية',
+            'south america': 'أمريكا الجنوبية',
+            'oceania': 'أوقيانوسيا'
+        };
+
+        function getContinentKey(query) {
+            const q = normalizeSearchText(query);
+            if (!q || q === normalizeSearchText('القارات') || q === normalizeSearchText('continents')) return 'all';
+            for (const [key, aliases] of Object.entries(continentAliases)) {
+                if (aliases.some(a => normalizeSearchText(a) === q)) return key;
+            }
+            return null;
+        }
+
+        function getContinentName(feature) {
+            const p = feature?.properties || {};
+            return p.name || p.continent || p.CONTINENT || p.NAME || 'Continent';
+        }
+
+        function countryMatches(feature, query) {
+            const p = feature.properties || {};
+            const q = normalizeSearchText(query);
+            const names = [p.NAME, p.NAME_EN, p.NAME_AR, p.ADMIN, p.SOVEREIGNT, p.NAME_LONG, p.NAME_ALT]
+                .filter(Boolean).map(normalizeSearchText);
+            // البحث باسم الدولة يجب أن يعطي التطابق الكامل أولاً.
+            // مثال: «السودان» لا يعرض «جنوب السودان» كأنه نفس الدولة.
+            if (names.some(n => n === q)) return true;
+            return names.some(n => n.includes(q) && q.length >= 3);
+        }
+
+        async function searchPlace() {
+            const input = document.getElementById('placesSearchInput');
+            const status = document.getElementById('placesSearchStatus');
+            const box = document.getElementById('placesSearchResults');
+            const btn = document.getElementById('placesSearchBtn');
+            const query = input.value.trim();
+            if (!query) {
+                status.textContent = 'اكتب اسم القارة أو الدولة أو المحافظة أو المركز أو القسم أو الشيخة أولاً.';
+                status.style.color = '#c00';
+                box.innerHTML = '';
+                return;
+            }
+
+            status.textContent = 'جاري البحث في القارات والدول والمستويات الإدارية...';
+            status.style.color = '#666';
+            box.innerHTML = '';
+            btn.disabled = true;
+
+            try {
+                // 0) القارات: لا نستخدم Nominatim هنا حتى لا يعيد نقطة/موقعاً عشوائياً.
+                const continentKey = getContinentKey(query);
+                if (continentKey) {
+                    const continentCollection = await loadWorldContinents();
+                    let features = continentCollection.features || [];
+                    if (continentKey !== 'all') {
+                        features = features.filter(f => normalizeSearchText(getContinentName(f)) === normalizeSearchText(continentKey));
+                    }
+                    // fallback by Arabic/English names/index in case the source uses a different casing.
+                    if (!features.length && continentKey !== 'all') {
+                        const aliases = continentAliases[continentKey] || [];
+                        features = (continentCollection.features || []).filter(f => {
+                            const n = normalizeSearchText(getContinentName(f));
+                            return aliases.some(a => normalizeSearchText(a) === n);
+                        });
+                    }
+                    if (features.length) {
+                        status.textContent = continentKey === 'all' ? 'نتائج القارات — اختر «رسم»:' : 'نتيجة القارة — اختر «رسم»: ' + (continentArabicNames[continentKey] || continentKey);
+                        status.style.color = '#198754';
+                        features.forEach(feature => {
+                            const sourceName = getContinentName(feature);
+                            const key = Object.keys(continentAliases).find(k => normalizeSearchText(k) === normalizeSearchText(sourceName)) || continentKey;
+                            const title = continentArabicNames[key] || sourceName;
+                            const item = document.createElement('div');
+                            item.className = 'places-search-result';
+                            item.innerHTML = '<span class="result-icon">🌍</span>' +
+                                '<div class="result-text"><div class="result-name">' + escapeHtml(title) + '</div>' +
+                                '<div class="result-address">قارة</div></div>' +
+                                '<button class="places-draw-result">رسم</button>';
+                            item.querySelector('.places-draw-result').onclick = (ev) => {
+                                ev.stopPropagation();
+                                drawNaturalEarthCountry(feature, title);
+                            };
+                            item.onclick = () => drawNaturalEarthCountry(feature, title);
+                            box.appendChild(item);
+                        });
+                        return;
+                    }
+                }
+
+                // 0.5) البحث الإداري له أولوية على الدولة عندما يكتب المستخدم
+                // «محافظات مصر» أو «ولايات أمريكا» أو «مقاطعات ...».
+                // هذا يمنع countryMatches() من اعتبار «مصر» نتيجة كافية وإظهار الدولة فقط.
+                if (getAdminLevelHint(query) || searchEgyptGovernorates(query, box, status)) {
+                    const adminFound = await searchAdministrativeUnits(query);
+                    if (adminFound) return;
+                }
+
+                // 1) الدول: نستخدم Natural Earth كفهرس أسماء فقط، ثم نرسم حدود الدولة من geoBoundaries.
+                let countryResults = [];
+                try {
+                    const world = await loadNaturalEarthCountries();
+                    countryResults = (world.features || []).filter(f => countryMatches(f, query)).slice(0, 8);
+                } catch (e) {
+                    console.warn('Natural Earth search unavailable:', e);
+                }
+
+                if (countryResults.length) {
+                    status.textContent = 'نتائج الدول — اختر «رسم» لإظهار الحدود:';
+                    status.style.color = '#198754';
+                    countryResults.forEach(feature => {
+                        // تحميل حدود الدولة في الخلفية أثناء عرض نتائج البحث،
+                        // حتى يكون الضغط على «رسم» شبه فوري.
+                        try {
+                            const p0 = feature.properties || {};
+                            const iso0 = String(p0.ADM0_A3 || p0.ISO_A3 || p0.SOV_A3 || p0.GU_A3 || '').toUpperCase();
+                            const resolvedIso0 = (!iso0 || iso0 === '-99' || iso0 === 'UNK') ? getCountryIso3Fallback(p0.NAME_AR || p0.NAME || p0.ADMIN || query) : iso0;
+                            if (resolvedIso0) loadGeoBoundaryLayer(resolvedIso0, 'ADM0').catch(() => {});
+                        } catch (e) {}
+                        const p = feature.properties || {};
+                        const title = p.NAME_AR || p.NAME || p.ADMIN || query;
+                        const english = p.NAME_EN || p.NAME || p.ADMIN || '';
+                        const item = document.createElement('div');
+                        item.className = 'places-search-result';
+                        item.innerHTML = '<span class="result-icon">🌍</span>' +
+                            '<div class="result-text"><div class="result-name">' + escapeHtml(title) + '</div>' +
+                            '<div class="result-address">' + escapeHtml(english) + '</div></div>' +
+                            '<button class="places-draw-result">رسم</button>';
+                        item.querySelector('.places-draw-result').onclick = (ev) => {
+                            ev.stopPropagation();
+                            drawGeoBoundaryCountry(feature, title);
+                        };
+                        item.onclick = () => drawGeoBoundaryCountry(feature, title);
+                        box.appendChild(item);
+                    });
+                    return;
+                }
+
+                // 2) المحافظات/الولايات/المقاطعات والأقاليم.
+                // نؤخر هذا المسار إلى ما بعد الدول حتى لا يمنع بحث اسم دولة بسيطة مثل Egypt.
+                const adminFound = await searchAdministrativeUnits(query);
+                if (adminFound) return;
+
+                // إذا كان المستخدم طلب محافظات/ولايات/مقاطعات ولم نجدها، لا نعرض No items بصمت.
+                if (getAdminLevelHint(query)) {
+                    status.textContent = 'لم نتمكن من تحميل الحدود الإدارية الآن. جرّب: «محافظات مصر» أو اسم محافظة مثل «القاهرة». ';
+                    status.style.color = '#c00';
+                    return;
+                }
+
+                // 3) المدن/الأماكن: fallback إلى Nominatim.
+                status.textContent = 'جاري البحث عن الأماكن...';
+                const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&namedetails=1&limit=10&q=' + encodeURIComponent(query);
+                const response = await fetch(url, { headers: { 'Accept': 'application/json' } });
+                if (!response.ok) throw new Error('Nominatim HTTP ' + response.status);
+                const results = await response.json();
+
+                if (!results.length) {
+                    status.textContent = 'لم يتم العثور على نتائج.';
+                    status.style.color = '#c00';
+                    return;
+                }
+
+                status.textContent = 'اختر النتيجة التي تريدها:';
+                status.style.color = '#198754';
+                results.forEach(result => {
+                    const item = document.createElement('div');
+                    item.className = 'places-search-result';
+                    const title = result.name || (result.address && result.address.country) || query;
+                    item.innerHTML = '<span class="result-icon">📍</span>' +
+                        '<div class="result-text"><div class="result-name">' + escapeHtml(title) + '</div>' +
+                        '<div class="result-address">' + escapeHtml(result.display_name || '') + '</div></div>';
+                    item.onclick = () => addSearchPlacePoint(result);
+                    box.appendChild(item);
+                });
+            } catch (e) {
+                console.error(e);
+                status.textContent = 'تعذر البحث. تأكد من اتصال الإنترنت ثم حاول مرة أخرى.';
+                status.style.color = '#c00';
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function escapeHtml(v) {
+            return String(v).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+        }
+
+        async function drawGeoBoundaryCountry(feature, overrideName) {
+            const p = feature?.properties || {};
+            let iso3 = String(p.ADM0_A3 || p.ISO_A3 || p.SOV_A3 || p.GU_A3 || '').toUpperCase();
+            const name = overrideName || p.NAME_AR || p.NAME || p.ADMIN || 'Country';
+            if (!iso3 || iso3 === '-99' || iso3 === 'UNK') iso3 = getCountryIso3Fallback(name) || '';
+
+            if (!iso3) {
+                // لا نفشل البحث إذا كانت نتيجة الفهرس لا تحتوي ISO3؛ نستخدم الرسم القديم كـ fallback بصري فقط.
+                drawNaturalEarthCountry(feature, name);
+                return;
+            }
+
+            try {
+                const data = await loadGeoBoundaryLayer(iso3, 'ADM0');
+                let boundaryFeature = data.features?.[0];
+                if (!boundaryFeature) throw new Error('No ADM0 feature for ' + iso3);
+
+                /*
+                 * إصلاح خاص بحدود السودان:
+                 * بعض بيانات ADM0 تعرض الجزء المتداخل مع مصر (منطقة حلايب وشلاتين)
+                 * ضمن مضلع السودان. وبما أن التطبيق يرسم حدود الدول فوق بعضها،
+                 * نزيل أي جزء من مضلع السودان يتقاطع مع مضلع مصر.
+                 *
+                 * نستخدم نفس مصدر geoBoundaries للدولتين، لذلك لا نغير بقية
+                 * منطق البحث أو الرسم أو المحافظات.
+                 */
+                if (iso3 === 'SDN') {
+                    /*
+                     * السودان: لا نسمح لمضلع السودان أن يدخل شمال خط 22°N.
+                     * بعض ملفات حدود الدول تتعامل مع حلايب/شلاتين ومناطق الحدود
+                     * المتنازع عليها كجزء من السودان، لذلك طرح مضلع مصر وحده ليس
+                     * مضمونًا مع كل نسخ البيانات. نستخدم خط 22°N كحل حتمي للرسم
+                     * داخل التطبيق، مع الإبقاء على بقية وظائف الملف كما هي.
+                     */
+                    try {
+                        if (window.turf && typeof turf.difference === 'function') {
+                            const sudanFeature = {
+                                type: 'Feature',
+                                properties: { ...(boundaryFeature.properties || {}) },
+                                geometry: boundaryFeature.geometry
+                            };
+
+                            // مساحة تغطي كل ما يقع شمال خط عرض 22°N.
+                            // طرحها من السودان يزيل حلايب/شلاتين وأي جزء آخر شمال الخط.
+                            const northOf22 = turf.polygon([[
+                                [-180, 22],
+                                [180, 22],
+                                [180, 90],
+                                [-180, 90],
+                                [-180, 22]
+                            ]]);
+
+                            const clipped = turf.difference(
+                                turf.featureCollection([sudanFeature, northOf22])
+                            );
+
+                            if (clipped?.geometry) {
+                                boundaryFeature = clipped;
+                            }
+                        }
+                    } catch (clipError) {
+                        console.warn('تعذر قص الجزء الشمالي من السودان عند خط 22°N:', clipError);
+                    }
+                }
+
+                drawAdministrativeBoundary(boundaryFeature, name, 'ADM0', name);
+            } catch (err) {
+                console.error('geoBoundaries ADM0 failed:', err);
+                const status = document.getElementById('placesSearchStatus');
+                if (status) {
+                    status.textContent = 'تعذر تحميل حدود الدولة من QuickMapTools/geoBoundaries.';
+                    status.style.color = '#c00';
+                }
+            }
+        }
+
+        function drawNaturalEarthCountry(feature, overrideName) {
+            const p = feature.properties || {};
+            const name = overrideName || p.NAME_AR || p.NAME || p.ADMIN || p.continent || 'Boundary';
+            const geojson = { type: 'Feature', properties: p, geometry: feature.geometry };
+            const lineColor = Cesium.Color.RED;
+            const fillColor = Cesium.Color.RED.withAlpha(0.22);
+            const style = {
+                fill: fillColor,
+                stroke: lineColor,
+                strokeWidth: 3,
+                clampToGround: true
+            };
+
+            Cesium.GeoJsonDataSource.load(geojson, style).then(ds => {
+                viewer.dataSources.add(ds);
+                const polygonEntities = ds.entities.values.slice();
+                const borderEntities = [];
+
+                const geometry = feature.geometry || {};
+                const addRing = (ring) => {
+                    if (!Array.isArray(ring) || ring.length < 2) return;
+                    const positions = ring
+                        .filter(pos => Array.isArray(pos) && pos.length >= 2)
+                        .map(pos => Cesium.Cartesian3.fromDegrees(Number(pos[0]), Number(pos[1])));
+                    if (positions.length < 2) return;
+                    const first = positions[0];
+                    const last = positions[positions.length - 1];
+                    if (!Cesium.Cartesian3.equals(first, last)) positions.push(first);
+                    const border = viewer.entities.add({
+                        name: name + ' - حدود',
+                        polyline: {
+                            positions,
+                            width: 4,
+                            material: lineColor,
+                            clampToGround: true,
+                            arcType: Cesium.ArcType.GEODESIC
+                        }
+                    });
+                    borderEntities.push(border);
+                };
+
+                if (geometry.type === 'Polygon') {
+                    (geometry.coordinates || []).forEach(addRing);
+                } else if (geometry.type === 'MultiPolygon') {
+                    (geometry.coordinates || []).forEach(polygon => (polygon || []).forEach(addRing));
+                }
+
+                const entities = polygonEntities.concat(borderEntities);
+                const node = {
+                    name,
+                    visible: true,
+                    dataSource: ds,
+                    entity: polygonEntities[0] || borderEntities[0] || null,
+                    entities,
+                    borderEntities,
+                    children: [],
+                    _placesLineColor: '#ff0000',
+                    _placesFillColor: '#ff0000',
+                    flyCallback: () => viewer.flyTo(entities, { duration: 0.8 }),
+                    deleteCallback: () => {
+                        viewer.dataSources.remove(ds, true);
+                        borderEntities.forEach(e => viewer.entities.remove(e));
+                    }
+                };
+                placesTreeData.push(node);
+                renderPlacesTree();
+                viewer.flyTo(entities, { duration: 0.8 });
+                document.getElementById('placesSearchResults').innerHTML = '';
+                document.getElementById('placesSearchStatus').textContent = 'تم رسم «' + name + '» وإضافتها إلى Places.';
+                document.getElementById('placesSearchStatus').style.color = '#198754';
+            }).catch(err => {
+                console.error(err);
+                document.getElementById('placesSearchStatus').textContent = 'تعذر رسم حدود العنصر المطلوب.';
+                document.getElementById('placesSearchStatus').style.color = '#c00';
+            });
+        }
+
+        function addSearchPlacePoint(result) {
+            const lat = Number(result.lat), lon = Number(result.lon);
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+            const name = result.name || result.display_name || 'Place';
+            const marker = viewer.entities.add({
+                name,
+                position: Cesium.Cartesian3.fromDegrees(lon, lat),
+                point: { pixelSize: 10, color: Cesium.Color.RED, outlineColor: Cesium.Color.WHITE, outlineWidth: 2 },
+                label: { text: name, font: '12px sans-serif', fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 3,
+                    style: Cesium.LabelStyle.FILL_AND_OUTLINE, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -12) }
+            });
+            placesTreeData.push({
+                name, visible: true, entity: marker, entities: [marker], children: [],
+                flyCallback: () => viewer.flyTo(marker, { duration: 2.5 }),
+                deleteCallback: () => viewer.entities.remove(marker)
+            });
+            renderPlacesTree();
+            viewer.flyTo(marker, { duration: 2.5 });
+            document.getElementById('placesSearchResults').innerHTML = '';
+            document.getElementById('placesSearchStatus').textContent = 'تمت إضافة «' + name + '» إلى Places.';
+            document.getElementById('placesSearchStatus').style.color = '#198754';
+        }
+
+        function boxClearAfterSelection() {
+            const box = document.getElementById('placesSearchResults');
+            if (box) box.innerHTML = '';
+        }
+
+        function togglePlacesPanel(show) {
+            const panel = document.getElementById('placesPanel');
+            const btn = document.getElementById('showPlacesBtn');
+            if (show) {
+                panel.style.display = 'flex';
+                btn.style.display = 'none';
+            } else {
+                panel.style.display = 'none';
+                btn.style.display = 'block';
+            }
+        }
+
+        function toggleToolbar(show) {
+            const toolbar = document.getElementById('toolbar');
+            const btn = document.getElementById('showToolbarBtn');
+            if (show) {
+                toolbar.style.display = 'flex';
+                btn.style.display = 'none';
+            } else {
+                toolbar.style.display = 'none';
+                btn.style.display = 'block';
+            }
+        }
+
+        const resizer = document.getElementById('resizer');
+        const pdfSection = document.getElementById('pdfSection');
+        const mapSection = document.getElementById('mapSection');
+        const showPdfBtn = document.getElementById('showPdfToolbarBtn');
+        const showMapBtn = document.getElementById('showMapToolbarBtn');
+        const appContainer = document.getElementById('appContainer');
+        let isResizing = false;
+        let isMapHidden = false;
+
+        resizer.addEventListener('mousedown', () => {
+            if (isMapHidden) return;
+            isResizing = true;
+            resizer.classList.add('dragging');
+            appContainer.classList.add('disable-iframe');
+            document.body.style.cursor = 'col-resize';
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!isResizing || isMapHidden) return;
+            let newWidth = e.clientX;
+            if (newWidth >= 150 && newWidth <= window.innerWidth - 200) {
+                pdfSection.style.width = `${newWidth}px`;
+            }
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (isResizing) {
+                isResizing = false;
+                resizer.classList.remove('dragging');
+                appContainer.classList.remove('disable-iframe');
+                document.body.style.cursor = 'default';
+                viewer.resize();
+                resizeCanvas();
+            }
+        });
+
+        const vResizer = document.getElementById('verticalResizer');
+        const placesContainer = document.getElementById('placesTreeContainer');
+        let isVResizing = false;
+        let startY = 0;
+        let startHeight = 0;
+
+        vResizer.addEventListener('mousedown', (e) => {
+            isVResizing = true;
+            startY = e.clientY;
+            startHeight = placesContainer.offsetHeight;
+            vResizer.classList.add('dragging');
+            document.body.style.cursor = 'row-resize';
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!isVResizing) return;
+            const dy = e.clientY - startY;
+            const newHeight = startHeight + dy;
+            if (newHeight >= 60 && newHeight <= window.innerHeight * 0.7) {
+                placesContainer.style.height = `${newHeight}px`;
+            }
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (isVResizing) {
+                isVResizing = false;
+                vResizer.classList.remove('dragging');
+                document.body.style.cursor = 'default';
+            }
+        });
+
+        function togglePdfSection(forceShow) {
+            const isHidden = pdfSection.style.display === "none";
+            const shouldShow = forceShow !== undefined ? forceShow : isHidden;
+
+            if (shouldShow) {
+                pdfSection.style.display = "flex";
+                if (!isMapHidden) {
+                    resizer.style.display = "flex";
+                }
+                showPdfBtn.style.display = "none";
+            } else {
+                pdfSection.style.display = "none";
+                resizer.style.display = "none";
+                showPdfBtn.style.display = "block";
+                if (isMapHidden) {
+                    toggleMapVisibility();
+                }
+            }
+            setTimeout(() => { viewer.resize(); resizeCanvas(); }, 50);
+        }
+
+        function toggleMapVisibility() {
+            isMapHidden = !isMapHidden;
+            const toggleMapBtn = document.getElementById('toggleMapFullscreenBtn');
+
+            if (isMapHidden) {
+                mapSection.style.display = "none";
+                resizer.style.display = "none";
+                pdfSection.style.width = "100vw";
+                toggleMapBtn.innerText = "🗺️ إظهار الخريطة";
+                toggleMapBtn.className = "btn btn-warning";
+                showMapBtn.style.display = "block";
+            } else {
+                mapSection.style.display = "block";
+                resizer.style.display = "flex";
+                pdfSection.style.width = "40%";
+                toggleMapBtn.innerText = "🗺️ إخفاء الخريطة";
+                toggleMapBtn.className = "btn btn-success";
+                showMapBtn.style.display = "none";
+                setTimeout(() => { viewer.resize(); resizeCanvas(); }, 50);
+            }
+        }
+
+        const canvas = document.getElementById('drawCanvas');
+        const ctx = canvas.getContext('2d');
+        let isDrawing = false, isErasing = false, currentMode = 'nav', measureStart = null;
+        let drawnLines = [], currentLineCartesians = [];
+
+        function resizeCanvas() {
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetHeight;
+            redrawAllGeoLines();
+        }
+
+        function setMode(mode) {
+            currentMode = mode;
+            document.querySelectorAll('#toolbar .btn').forEach(b => b.classList.remove('active'));
+            document.getElementById('eraserSizeGroup').style.display = 'none';
+
+            if (mode === 'nav') {
+                document.getElementById('navBtn').classList.add('active');
+                canvas.style.pointerEvents = 'none';
+                viewer.scene.screenSpaceCameraController.enableInputs = true;
+            } else if (mode === 'draw') {
+                document.getElementById('drawBtn').classList.add('active');
+                canvas.style.pointerEvents = 'auto';
+                viewer.scene.screenSpaceCameraController.enableInputs = false;
+            } else if (mode === 'erase') {
+                document.getElementById('eraserBtn').classList.add('active');
+                document.getElementById('eraserSizeGroup').style.display = 'flex';
+                canvas.style.pointerEvents = 'auto';
+                viewer.scene.screenSpaceCameraController.enableInputs = false;
+            } else if (mode === 'measure') {
+                document.getElementById('measureBtn').classList.add('active');
+                canvas.style.pointerEvents = 'none';
+                viewer.scene.screenSpaceCameraController.enableInputs = true;
+                measureStart = null;
+            }
+        }
+
+        function getColorHex() { return document.getElementById('lineColor').value; }
+        function getWidth() { return parseFloat(document.getElementById('lineWidth').value); }
+        function getCartesianFromScreen(x, y) {
+            return viewer.camera.pickEllipsoid(new Cesium.Cartesian2(x, y), viewer.scene.globe.ellipsoid);
+        }
+
+        canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const zoomAmount = e.deltaY * 0.0025;
+            const height = viewer.camera.positionCartographic ? viewer.camera.positionCartographic.height : 1000000;
+            const moveRate = height * zoomAmount;
+            if (e.deltaY < 0) viewer.camera.zoomIn(Math.abs(moveRate));
+            else viewer.camera.zoomOut(Math.abs(moveRate));
+        }, { passive: false });
+
+        canvas.addEventListener('mousedown', (e) => {
+            if (currentMode === 'draw') {
+                const pt = getCartesianFromScreen(e.offsetX, e.offsetY);
+                if (!pt) return;
+                isDrawing = true;
+                currentLineCartesians = [pt];
+            } else if (currentMode === 'erase') {
+                isErasing = true;
+                eraseAtPoint(e.offsetX, e.offsetY);
+            }
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (currentMode === 'draw' && isDrawing) {
+                const pt = getCartesianFromScreen(e.offsetX, e.offsetY);
+                if (pt) { currentLineCartesians.push(pt); redrawAllGeoLines(); }
+            } else if (currentMode === 'erase' && isErasing) {
+                eraseAtPoint(e.offsetX, e.offsetY);
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            if (isDrawing && currentLineCartesians.length > 1) {
+                const newLine = { points: [...currentLineCartesians], color: getColorHex(), width: getWidth(), visible: true };
+                drawnLines.push(newLine);
+            }
+            isDrawing = false; isErasing = false; currentLineCartesians = [];
+            redrawAllGeoLines();
+        });
+
+        function getVisibleCanvasPosition(cartesian) {
+            if (!cartesian) return null;
+            const occluder = new Cesium.EllipsoidalOccluder(
+                viewer.scene.globe.ellipsoid,
+                viewer.camera.positionWC
+            );
+            if (!occluder.isPointVisible(cartesian)) return null;
+
+            const pos = viewer.scene.cartesianToCanvasCoordinates(
+                cartesian,
+                new Cesium.Cartesian2()
+            );
+            if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return null;
+            return pos;
+        }
+
+        function eraseAtPoint(eraseX, eraseY) {
+            const eraserRadius = parseFloat(document.getElementById('eraserSize').value);
+            let newLines = [];
+            drawnLines.forEach(line => {
+                if (!line.visible) { newLines.push(line); return; }
+                let currentSegment = [];
+                for (let i = 0; i < line.points.length; i++) {
+                    const screenPos = getVisibleCanvasPosition(line.points[i]);
+                    if (screenPos) {
+                        const dist = Math.hypot(screenPos.x - eraseX, screenPos.y - eraseY);
+                        if (dist > eraserRadius) currentSegment.push(line.points[i]);
+                        else {
+                            if (currentSegment.length > 1) newLines.push({ points: currentSegment, color: line.color, width: line.width, visible: true });
+                            currentSegment = [];
+                        }
+                    } else currentSegment.push(line.points[i]);
+                }
+                if (currentSegment.length > 1) newLines.push({ points: currentSegment, color: line.color, width: line.width, visible: true });
+            });
+            drawnLines = newLines;
+            redrawAllGeoLines();
+        }
+
+        // الرسم الحر يبقى Canvas كما كان، لكن مع اختبار رؤية كل نقطة.
+        // إذا دخل الخط خلف الكرة نبدأ مسارًا جديدًا بدل أن نصل الجهة الأمامية بالجهة الخلفية.
+        function redrawAllGeoLines() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            const occluder = new Cesium.EllipsoidalOccluder(
+                viewer.scene.globe.ellipsoid,
+                viewer.camera.positionWC
+            );
+
+            const allLines = [...drawnLines];
+            if (isDrawing && currentLineCartesians.length > 1) {
+                allLines.push({
+                    points: currentLineCartesians,
+                    color: getColorHex(),
+                    width: getWidth(),
+                    visible: true
+                });
+            }
+
+            allLines.forEach(line => {
+                if (line.visible === false || !line.points || line.points.length < 2) return;
+
+                ctx.strokeStyle = line.color;
+                ctx.lineWidth = line.width;
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+
+                let pathOpen = false;
+
+                for (let i = 0; i < line.points.length; i++) {
+                    const cartesian = line.points[i];
+                    if (!cartesian) {
+                        pathOpen = false;
+                        continue;
+                    }
+
+                    // النقطة خلف الكرة: لا نرسمها، ونقطع المسار حتى لا يظهر
+                    // الخط في الجهة المقابلة عند دوران الكرة.
+                    if (!occluder.isPointVisible(cartesian)) {
+                        if (pathOpen) {
+                            ctx.stroke();
+                            pathOpen = false;
+                        }
+                        continue;
+                    }
+
+                    const screenPos = viewer.scene.cartesianToCanvasCoordinates(
+                        cartesian,
+                        new Cesium.Cartesian2()
+                    );
+
+                    if (!screenPos || !Number.isFinite(screenPos.x) || !Number.isFinite(screenPos.y)) {
+                        if (pathOpen) {
+                            ctx.stroke();
+                            pathOpen = false;
+                        }
+                        continue;
+                    }
+
+                    if (!pathOpen) {
+                        ctx.beginPath();
+                        ctx.moveTo(screenPos.x, screenPos.y);
+                        pathOpen = true;
+                    } else {
+                        ctx.lineTo(screenPos.x, screenPos.y);
+                    }
+                }
+
+                if (pathOpen) ctx.stroke();
+            });
+        }
+
+        // إعادة الرسم بعد كل إطار حتى يظل الرسم الحر ثابتًا على سطح الكرة
+        // أثناء الدوران والتقريب والتحريك.
+        viewer.scene.postRender.addEventListener(redrawAllGeoLines);
+
+
+        viewer.screenSpaceEventHandler.setInputAction(function (m) {
+            const c = viewer.camera.pickEllipsoid(m.endPosition, viewer.scene.globe.ellipsoid);
+            if (c) {
+                const g = Cesium.Cartographic.fromCartesian(c);
+                document.getElementById('coords').textContent = 'Lat: ' + Cesium.Math.toDegrees(g.latitude).toFixed(4) + ' Lon: ' + Cesium.Math.toDegrees(g.longitude).toFixed(4);
+            }
+        }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
+
+        const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+        handler.setInputAction(function (click) {
+            const cartesian = viewer.camera.pickEllipsoid(click.position, viewer.scene.globe.ellipsoid);
+            if (!cartesian) return;
+
+            if (currentMode === 'measure') {
+                if (!measureStart) {
+                    measureStart = cartesian;
+                    viewer.entities.add({ position: measureStart, point: { pixelSize: 10, color: Cesium.Color.YELLOW } });
+                } else {
+                    const distanceMeters = Cesium.Cartesian3.distance(measureStart, cartesian);
+                    const distanceKm = (distanceMeters / 1000).toFixed(2);
+                    const midPoint = Cesium.Cartesian3.midpoint(measureStart, cartesian, new Cesium.Cartesian3());
+
+                    const p1 = viewer.entities.add({ position: cartesian, point: { pixelSize: 10, color: Cesium.Color.YELLOW } });
+                    const lineEnt = viewer.entities.add({ polyline: { positions: [measureStart, cartesian], width: 3, material: Cesium.Color.YELLOW, clampToGround: true } });
+                    const labelEnt = viewer.entities.add({ position: midPoint, label: { text: `${distanceKm} km`, font: '14px sans-serif', fillColor: Cesium.Color.WHITE, outlineColor: Cesium.Color.BLACK, outlineWidth: 2, style: Cesium.LabelStyle.FILL_AND_OUTLINE, verticalOrigin: Cesium.VerticalOrigin.BOTTOM } });
+
+                    placesTreeData.push({
+                        name: `Measurement: ${distanceKm} km`,
+                        visible: true,
+                        setCustomVisible: (v) => { p1.show = v; lineEnt.show = v; labelEnt.show = v; },
+                        flyCallback: () => viewer.camera.flyTo({ destination: midPoint, duration: 2.5 }),
+                        deleteCallback: () => {
+                            viewer.entities.remove(p1); viewer.entities.remove(lineEnt); viewer.entities.remove(labelEnt);
+                        }
+                    });
+                    renderPlacesTree();
+
+                    measureStart = null;
+                }
+            }
+        }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+        function handlePdfUpload(event) {
+            const file = event.target.files[0];
+            if (file && file.type === "application/pdf") {
+                document.getElementById('pdfViewer').src = URL.createObjectURL(file);
+                document.getElementById('pdfTitle').innerText = "📄 " + file.name;
+                togglePdfSection(true);
+            }
+        }
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const fileName = file.name;
+            const lowerName = fileName.toLowerCase();
+
+            if (lowerName.endsWith('.kml')) {
+                const reader = new FileReader();
+                reader.onload = function (e) { loadKmlData(e.target.result, fileName); };
+                reader.readAsText(file);
+            } else if (lowerName.endsWith('.kmz') || lowerName.endsWith('.zip')) {
+                JSZip.loadAsync(file).then(function (zip) {
+                    let kmlFiles = [];
+                    zip.forEach(function (relativePath, zipEntry) {
+                        if (relativePath.toLowerCase().endsWith('.kml') && !zipEntry.dir) {
+                            kmlFiles.push(zipEntry);
+                        }
+                    });
+
+                    if (kmlFiles.length > 0) {
+                        let folderNode = {
+                            name: fileName,
+                            visible: true,
+                            children: [],
+                            dataSource: null,
+                            flyCallback: () => {
+                                if (folderNode.dataSource) viewer.zoomTo(folderNode.dataSource);
+                            }
+                        };
+
+                        let promises = kmlFiles.map(kmlEntry => {
+                            return kmlEntry.async("string").then(kmlText => {
+                                const parser = new DOMParser();
+                                const xmlDoc = parser.parseFromString(kmlText, "text/xml");
+                                return Cesium.KmlDataSource.load(xmlDoc, { camera: viewer.scene.camera, canvas: viewer.scene.canvas }).then(function (dataSource) {
+                                    viewer.dataSources.add(dataSource);
+                                    folderNode.dataSource = dataSource;
+                                    let subNode = parseKmlXmlStructure(xmlDoc, dataSource, kmlEntry.name.split('/').pop());
+                                    folderNode.children.push(subNode);
+                                });
+                            });
+                        });
+
+                        Promise.all(promises).then(() => {
+                            if (folderNode.children.length > 0) {
+                                viewer.zoomTo(folderNode.dataSource || viewer.dataSources.get(viewer.dataSources.length - 1));
+                            }
+                            placesTreeData.push(folderNode);
+                            renderPlacesTree();
+                        });
+
+                    } else if (lowerName.endsWith('.zip')) {
+                        const reader = new FileReader();
+                        reader.onload = function (e) {
+                            shp(e.target.result).then(function (geojson) {
+                                Cesium.GeoJsonDataSource.load(geojson, { stroke: Cesium.Color.YELLOW, fill: Cesium.Color.YELLOW.withAlpha(0.3), strokeWidth: 3, clampToGround: true }).then(function (dataSource) {
+                                    viewer.dataSources.add(dataSource);
+
+                                    let shpNode = {
+                                        name: fileName,
+                                        visible: true,
+                                        dataSource: dataSource,
+                                        children: [],
+                                        flyCallback: () => viewer.zoomTo(dataSource)
+                                    };
+
+                                    dataSource.entities.values.forEach((ent, idx) => {
+                                        shpNode.children.push({
+                                            name: ent.name || `Feature ${idx + 1}`,
+                                            visible: true,
+                                            entity: ent,
+                                            flyCallback: () => viewer.flyTo(ent, { duration: 2.5 })
+                                        });
+                                    });
+
+                                    placesTreeData.push(shpNode);
+                                    renderPlacesTree();
+                                });
+                            });
+                        };
+                        reader.readAsArrayBuffer(file);
+                    }
+                });
+            }
+        }
+
+        function loadKmlData(kmlText, fileName) {
+            const parser = new DOMParser();
+            const xmlDoc = parser.parseFromString(kmlText, "text/xml");
+
+            Cesium.KmlDataSource.load(xmlDoc, { camera: viewer.scene.camera, canvas: viewer.scene.canvas }).then(function (dataSource) {
+                viewer.dataSources.add(dataSource);
+
+                let rootKmlNode = parseKmlXmlStructure(xmlDoc, dataSource, fileName);
+                placesTreeData.push(rootKmlNode);
+                renderPlacesTree();
+            });
+        }
+
+        // بناء شجرة Places اعتماداً على علاقة parent بين كيانات Cesium.
+        // Cesium ينشئ Entity رئيسية واحدة للـ Placemark، ثم ينشئ Entities
+        // فرعية عند وجود MultiGeometry. لذلك لا يجب عرض الـ Entities الفرعية
+        // كأماكن مستقلة لأنها تسبب تكرار نفس الاسم.
+        function parseKmlXmlStructure(xmlDoc, dataSource, defaultName) {
+            const cesiumEntities = dataSource.entities.values;
+            const entitySet = new Set(cesiumEntities);
+            const MAX_TREE_ITEMS = 1500;
+
+            const treeNode = {
+                name: defaultName,
+                visible: true,
+                dataSource: dataSource,
+                children: [],
+                flyCallback: () => viewer.zoomTo(dataSource)
+            };
+
+            if (cesiumEntities.length > MAX_TREE_ITEMS) {
+                treeNode.children.push({
+                    name: `عدد العناصر: ${cesiumEntities.length}`,
+                    visible: true,
+                    flyCallback: () => viewer.flyTo(dataSource)
+                });
+                return treeNode;
+            }
+
+            // تجميع الأبناء المباشرين لكل Entity.
+            const childrenMap = new Map();
+            cesiumEntities.forEach(ent => {
+                if (ent.parent && entitySet.has(ent.parent)) {
+                    if (!childrenMap.has(ent.parent)) {
+                        childrenMap.set(ent.parent, []);
+                    }
+                    childrenMap.get(ent.parent).push(ent);
+                }
+            });
+
+            function getEntityName(ent, fallbackIndex) {
+                const name = typeof ent.name === 'string' ? ent.name.trim() : '';
+                return name || `Feature ${fallbackIndex + 1}`;
+            }
+
+            function isVisualGeometryEntity(ent) {
+                return !!(ent.position || ent.polyline || ent.polygon || ent.wall ||
+                    ent.billboard || ent.model || ent.rectangle || ent.ellipse ||
+                    ent.corridor || ent.box || ent.cylinder || ent.ellipsoid);
+            }
+
+            function isMultiGeometryChild(ent, parent) {
+                // أبناء MultiGeometry في Cesium تكون مرتبطة مباشرة بالـ Placemark
+                // الأب، وتحمل اسمه، وتحتوي على Geometry فعلي.
+                return !!parent &&
+                    isVisualGeometryEntity(ent) &&
+                    typeof ent.name === 'string' &&
+                    typeof parent.name === 'string' &&
+                    ent.name.trim() === parent.name.trim();
+            }
+
+            function createEntityNode(ent, fallbackIndex) {
+                const directChildren = childrenMap.get(ent) || [];
+                const geometryChildren = directChildren.filter(child =>
+                    isMultiGeometryChild(child, ent)
+                );
+
+                // الأبناء الأخرى هي مجلدات/Features حقيقية ويجب عرضها في الشجرة.
+                const structuralChildren = directChildren.filter(child =>
+                    !isMultiGeometryChild(child, ent)
+                );
+
+                // الـ Entity الرئيسية + كل Entities الناتجة عن MultiGeometry
+                // تمثل Placemark واحداً فقط في Places.
+                const allVisualEntities = [ent, ...geometryChildren];
+
+                const node = {
+                    name: getEntityName(ent, fallbackIndex),
+                    visible: ent.show !== false,
+                    entity: ent,
+                    entities: allVisualEntities,
+                    children: [],
+                    flyCallback: () => {
+                        if (allVisualEntities.length > 0) {
+                            viewer.flyTo(allVisualEntities, { duration: 2.5 });
+                        } else {
+                            viewer.flyTo(ent, { duration: 2.5 });
+                        }
+                    }
+                };
+
+                structuralChildren.forEach((child, childIndex) => {
+                    node.children.push(createEntityNode(child, childIndex));
+                });
+
+                return node;
+            }
+
+            // لا نضيف Entities الـ MultiGeometry الفرعية إلى الشجرة مرة أخرى.
+            // نبدأ فقط من الـ Entities التي ليس لها parent داخل نفس الـ DataSource.
+            const rootEntities = cesiumEntities.filter(ent =>
+                !ent.parent || !entitySet.has(ent.parent)
+            );
+
+            rootEntities.forEach((ent, idx) => {
+                treeNode.children.push(createEntityNode(ent, idx));
+            });
+
+            // احتياط إضافي لملفات KML غير القياسية حتى لا نفقد أي Entity.
+            const addedEntities = new Set();
+
+            function markAdded(node) {
+                if (node.entity) addedEntities.add(node.entity);
+                if (node.entities) node.entities.forEach(e => addedEntities.add(e));
+                if (node.children) node.children.forEach(markAdded);
+            }
+            treeNode.children.forEach(markAdded);
+
+            cesiumEntities.forEach((ent, idx) => {
+                if (!addedEntities.has(ent)) {
+                    treeNode.children.push(createEntityNode(ent, idx));
+                }
+            });
+
+            return treeNode;
+        }
+
+
+        function hexToCesiumColor(hex, alpha = 1) {
+            const h = String(hex || '#ff0000').replace('#', '');
+            const r = parseInt(h.substring(0, 2), 16) / 255;
+            const g = parseInt(h.substring(2, 4), 16) / 255;
+            const b = parseInt(h.substring(4, 6), 16) / 255;
+            return new Cesium.Color(r, g, b, alpha);
+        }
+
+        function cesiumColorToHex(color, fallback = '#ff0000') {
+            if (!color) return fallback;
+            try {
+                const c = color instanceof Cesium.Color ? color : Cesium.Color.clone(color);
+                const toHex = v => Math.round(Cesium.Math.clamp(v, 0, 1) * 255).toString(16).padStart(2, '0');
+                return '#' + toHex(c.red) + toHex(c.green) + toHex(c.blue);
+            } catch (_) { return fallback; }
+        }
+
+        function getNodeVisualEntities(node) {
+            const result = [];
+            const seen = new Set();
+            function collect(n) {
+                if (!n) return;
+                if (n.entity && !seen.has(n.entity)) { seen.add(n.entity); result.push(n.entity); }
+                if (Array.isArray(n.entities)) n.entities.forEach(e => { if (e && !seen.has(e)) { seen.add(e); result.push(e); } });
+                if (Array.isArray(n.children)) n.children.forEach(collect);
+            }
+            collect(node);
+            // root KML folder قد لا يكون له entities مباشرة؛ استخدم كل Entities الخاصة بـ DataSource
+            if (result.length === 0 && node.dataSource?.entities?.values) {
+                node.dataSource.entities.values.forEach(e => { if (!seen.has(e)) { seen.add(e); result.push(e); } });
+            }
+            return result;
+        }
+
+        function getNodeColorHex(node, type, fallback) {
+            const entities = getNodeVisualEntities(node);
+            const currentTime = viewer.clock.currentTime;
+            const resolveColor = (value) => {
+                if (!value) return null;
+                try {
+                    if (value instanceof Cesium.Color) return value;
+                    if (typeof value.getValue === 'function') return value.getValue(currentTime);
+                    return value;
+                } catch (_) {
+                    return null;
+                }
+            };
+
+            for (const ent of entities) {
+                let value = null;
+
+                if (type === 'line') {
+                    if (ent.polyline?.material?.color) value = ent.polyline.material.color;
+                    else if (ent.polygon?.outlineColor) value = ent.polygon.outlineColor;
+                    else if (ent.wall?.outlineColor) value = ent.wall.outlineColor;
+                    else if (ent.corridor?.outlineColor) value = ent.corridor.outlineColor;
+                } else {
+                    if (ent.polygon?.material?.color) value = ent.polygon.material.color;
+                    else if (ent.point?.color) value = ent.point.color;
+                    else if (ent.billboard?.color) value = ent.billboard.color;
+                    else if (ent.rectangle?.material?.color) value = ent.rectangle.material.color;
+                    else if (ent.ellipse?.material?.color) value = ent.ellipse.material.color;
+                    else if (ent.wall?.material?.color) value = ent.wall.material.color;
+                    else if (ent.corridor?.material?.color) value = ent.corridor.material.color;
+                }
+
+                const color = resolveColor(value);
+                if (color) return cesiumColorToHex(color, fallback);
+            }
+
+            return fallback;
+        }
+
+        function applyQuickKmlColor(node, type, hex) {
+            if (!node) return;
+
+            if (type === 'line') node._placesLineColor = hex;
+            else if (type === 'fill') node._placesFillColor = hex;
+
+            const lineHex = node._placesLineColor || '#ff0000';
+            const fillHex = node._placesFillColor || '#ff0000';
+            const line = hexToCesiumColor(lineHex, 1);
+            const fill = hexToCesiumColor(fillHex, 0.35);
+            const width = Number(document.getElementById('lineWidth')?.value) || 4;
+            const entities = getNodeVisualEntities(node);
+
+            entities.forEach(ent => {
+                if (ent.polyline) {
+                    ent.polyline.material = line;
+                    ent.polyline.width = width;
+                }
+                if (ent.polygon) {
+                    if (type === 'fill') ent.polygon.material = fill;
+                    else {
+                        ent.polygon.outline = true;
+                        ent.polygon.outlineColor = line;
+                    }
+                }
+                if (ent.wall) {
+                    if (type === 'fill') ent.wall.material = fill;
+                    ent.wall.outline = true;
+                    ent.wall.outlineColor = line;
+                }
+                if (ent.rectangle && type === 'fill') ent.rectangle.material = fill;
+                if (ent.ellipse && type === 'fill') ent.ellipse.material = fill;
+                if (ent.corridor) {
+                    if (type === 'fill') ent.corridor.material = fill;
+                    ent.corridor.outline = true;
+                    ent.corridor.outlineColor = line;
+                }
+                if (ent.point) {
+                    if (type === 'fill') ent.point.color = fill;
+                    ent.point.outlineColor = line;
+                    ent.point.outlineWidth = 2;
+                }
+                if (ent.billboard && type === 'fill') ent.billboard.color = fill;
+                if (ent.label && type === 'line') {
+                    ent.label.fillColor = line;
+                    ent.label.outlineColor = Cesium.Color.WHITE;
+                }
+            });
+
+            if (selectedKmlNode === node) {
+                if (type === 'line') document.getElementById('kmlLineColor').value = hex;
+                if (type === 'fill') document.getElementById('kmlFillColor').value = hex;
+            }
+
+            viewer.scene.requestRender();
+        }
+
+        function updateKmlStylePanel(node) {
+            const nameEl = document.getElementById('kmlSelectedName');
+            if (!node) {
+                nameEl.textContent = 'لم يتم تحديد ملف';
+                return;
+            }
+            nameEl.textContent = 'المحدد: ' + (node.name || 'بدون اسم');
+            const entities = getNodeVisualEntities(node);
+            const sample = entities.find(e => e.polyline || e.polygon || e.point || e.billboard || e.ellipse || e.rectangle || e.corridor || e.wall);
+            if (!sample) return;
+
+            const currentTime = viewer.clock.currentTime;
+            const resolveColor = (value) => {
+                if (!value) return null;
+                try {
+                    if (value instanceof Cesium.Color) return value;
+                    if (typeof value.getValue === 'function') return value.getValue(currentTime);
+                    return value;
+                } catch (_) { return null; }
+            };
+
+            let lineColor = null, fillColor = null;
+            if (sample.polyline?.material?.color) lineColor = resolveColor(sample.polyline.material.color);
+            if (sample.polygon?.material?.color) fillColor = resolveColor(sample.polygon.material.color);
+            if (sample.point?.color) fillColor = resolveColor(sample.point.color);
+            if (sample.billboard?.color) fillColor = resolveColor(sample.billboard.color);
+            if (sample.ellipse?.material?.color) fillColor = resolveColor(sample.ellipse.material.color);
+            if (sample.rectangle?.material?.color) fillColor = resolveColor(sample.rectangle.material.color);
+            document.getElementById('kmlLineColor').value = node._placesLineColor || (lineColor ? cesiumColorToHex(lineColor, '#ff0000') : '#ff0000');
+            document.getElementById('kmlFillColor').value = node._placesFillColor || (fillColor ? cesiumColorToHex(fillColor, '#ffff00') : '#ffff00');
+            if (fillColor && !node._placesFillColor) {
+                document.getElementById('kmlFillOpacity').value = Math.round((fillColor.alpha ?? 0.35) * 100);
+            }
+        }
+
+        function applyKmlStyleToSelected() {
+            if (!selectedKmlNode) return;
+
+            const node = selectedKmlNode;
+            const lineHex = document.getElementById('kmlLineColor').value;
+            const fillHex = document.getElementById('kmlFillColor').value;
+            const opacity = Number(document.getElementById('kmlFillOpacity').value) / 100;
+            const width = Number(document.getElementById('lineWidth').value) || 4;
+
+            node._placesLineColor = lineHex;
+            node._placesFillColor = fillHex;
+
+            const line = hexToCesiumColor(lineHex, 1);
+            const fill = hexToCesiumColor(fillHex, opacity);
+            const entities = getNodeVisualEntities(node);
+
+            // إنشاء مواد مشتركة مرة واحدة فقط.
+            // بعد ذلك تغيير الشفافية/اللون يعدّل مادة واحدة بدل إعادة إنشاء مادة لكل Entity.
+            if (!node.__sharedLineMaterial) {
+                node.__sharedLineMaterial = new Cesium.ColorMaterialProperty(line);
+            } else {
+                node.__sharedLineMaterial.color = new Cesium.ConstantProperty(line);
+            }
+
+            if (!node.__sharedFillMaterial) {
+                node.__sharedFillMaterial = new Cesium.ColorMaterialProperty(fill);
+            } else {
+                node.__sharedFillMaterial.color = new Cesium.ConstantProperty(fill);
+            }
+
+            // أول تطبيق فقط يحتاج ربط المواد بالـ entities.
+            if (!node.__materialsBound) {
+                entities.forEach(ent => {
+                    if (ent.polyline) {
+                        ent.polyline.material = node.__sharedLineMaterial;
+                        ent.polyline.width = width;
+                    }
+                    if (ent.polygon) {
+                        ent.polygon.material = node.__sharedFillMaterial;
+                        if (ent.polygon.outline !== undefined) {
+                            ent.polygon.outline = true;
+                            ent.polygon.outlineColor = line;
+                        }
+                    }
+                    if (ent.wall) {
+                        ent.wall.material = node.__sharedFillMaterial;
+                        ent.wall.outline = true;
+                        ent.wall.outlineColor = line;
+                    }
+                    if (ent.rectangle) ent.rectangle.material = node.__sharedFillMaterial;
+                    if (ent.ellipse) ent.ellipse.material = node.__sharedFillMaterial;
+                    if (ent.corridor) {
+                        ent.corridor.material = node.__sharedFillMaterial;
+                        ent.corridor.outline = true;
+                        ent.corridor.outlineColor = line;
+                    }
+                    if (ent.point) {
+                        ent.point.color = fill;
+                        ent.point.outlineColor = line;
+                        ent.point.outlineWidth = 2;
+                    }
+                    if (ent.billboard) ent.billboard.color = fill;
+                    if (ent.label) {
+                        ent.label.fillColor = line;
+                        ent.label.outlineColor = Cesium.Color.WHITE;
+                    }
+                });
+                node.__materialsBound = true;
+            } else {
+                // الحدود فقط تحتاج تحديثًا خفيفًا عند تغيير لون الخط.
+                // لا نلمس مواد التعبئة مرة أخرى.
+                entities.forEach(ent => {
+                    if (ent.polygon?.outline !== undefined) ent.polygon.outlineColor = line;
+                    if (ent.wall) ent.wall.outlineColor = line;
+                    if (ent.corridor) ent.corridor.outlineColor = line;
+                    if (ent.polyline) ent.polyline.width = width;
+                    if (ent.label) {
+                        ent.label.fillColor = line;
+                        ent.label.outlineColor = Cesium.Color.WHITE;
+                    }
+                });
+            }
+
+            syncPlacesColorInputs(node);
+            viewer.scene.requestRender();
+        }
+
+        // تطبيق تغييرات اللون والشفافية فوراً بدون الحاجة للضغط على زر.
+        // هذا يحاكي سلوك Google Earth Pro عند تعديل Style/Color.
+        function enableImmediateKmlStyleEditing() {
+            const lineEl = document.getElementById('kmlLineColor');
+            const fillEl = document.getElementById('kmlFillColor');
+            const opacityEl = document.getElementById('kmlFillOpacity');
+            let styleFrame = 0;
+
+            const scheduleFullStyleUpdate = () => {
+                if (!selectedKmlNode || styleFrame) return;
+                styleFrame = requestAnimationFrame(() => {
+                    styleFrame = 0;
+                    if (selectedKmlNode) applyKmlStyleToSelected();
+                });
+            };
+
+            const updateOpacityFast = () => {
+                const node = selectedKmlNode;
+                if (!node || !opacityEl) return;
+
+                const opacity = Number(opacityEl.value) / 100;
+                node._placesFillOpacity = opacity;
+
+                // إذا كانت المادة المشتركة موجودة، نغير الشفافية فقط.
+                if (node.__sharedFillMaterial) {
+                    const fillHex = node._placesFillColor || fillEl?.value || '#ffff00';
+                    const fill = hexToCesiumColor(fillHex, opacity);
+                    node.__sharedFillMaterial.color = new Cesium.ConstantProperty(fill);
+                    viewer.scene.requestRender();
+                    return;
+                }
+
+                // أول مرة فقط نحتاج إنشاء وربط المادة.
+                scheduleFullStyleUpdate();
+            };
+
+            if (lineEl) {
+                lineEl.addEventListener('input', scheduleFullStyleUpdate);
+                lineEl.addEventListener('change', scheduleFullStyleUpdate);
+            }
+
+            if (fillEl) {
+                fillEl.addEventListener('input', scheduleFullStyleUpdate);
+                fillEl.addEventListener('change', scheduleFullStyleUpdate);
+            }
+
+            if (opacityEl) {
+                opacityEl.addEventListener('input', updateOpacityFast);
+                opacityEl.addEventListener('change', updateOpacityFast);
+            }
+        }
+
+        // مزامنة كاملة بين لون المحافظة في Places ولوحة "لون العنصر المحدد".
+        // عند اختيار محافظة: تنتقل ألوانها فوراً إلى لوحة العنصر المحدد.
+        // وعند تغيير أي لون من لوحة العنصر المحدد: يتغير لون المحافظة نفسها فوراً.
+        function selectPlacesNode(node, path, rowElement) {
+            if (!node) return;
+            selectedKmlNode = node;
+            updateKmlStylePanel(node);
+            syncPlacesColorInputs(node);
+            document.querySelectorAll('.earth-item.selected-place').forEach(el => el.classList.remove('selected-place'));
+            if (rowElement) rowElement.classList.add('selected-place');
+            if (path) flyToNode(path);
+        }
+
+        enableImmediateKmlStyleEditing();
+
+
+        // سحب قائمة الأدوات بالكامل لأعلى وأسفل بالماوس أو اللمس.
+        // لا يتم تحريك عناصر الأدوات نفسها؛ تتحرك اللوحة ككتلة واحدة.
+        function clearAll() {
+            viewer.dataSources.removeAll();
+            viewer.entities.removeAll();
+            drawnLines = [];
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        // تسجيل فيديو للخريطة باستخدام Canvas MediaRecorder
+        let mapMediaRecorder = null;
+        let mapRecordedChunks = [];
+        let recordingStartedAt = 0;
+        let recordingTimer = null;
+
+        function getSupportedVideoMimeType() {
+            const types = [
+                'video/webm;codecs=vp9',
+                'video/webm;codecs=vp8',
+                'video/webm'
+            ];
+            return types.find(type => MediaRecorder.isTypeSupported(type)) || '';
+        }
+
+        function updateRecordingTime() {
+            const el = document.getElementById('recordingTime');
+            if (!el || !recordingStartedAt) return;
+            const seconds = Math.floor((Date.now() - recordingStartedAt) / 1000);
+            const mm = String(Math.floor(seconds / 60)).padStart(2, '0');
+            const ss = String(seconds % 60).padStart(2, '0');
+            el.textContent = `${mm}:${ss}`;
+        }
+
+        function startVideoRecording() {
+            const canvas = document.querySelector('#cesiumContainer canvas');
+            if (!canvas || !canvas.captureStream) {
+                alert('المتصفح لا يدعم تسجيل الفيديو من الخريطة.');
+                return;
+            }
+            const mimeType = getSupportedVideoMimeType();
+            if (!mimeType) {
+                alert('لا يوجد ترميز فيديو مدعوم في هذا المتصفح.');
+                return;
+            }
+            try {
+                const stream = canvas.captureStream(30);
+                mapRecordedChunks = [];
+                mapMediaRecorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8000000 });
+                mapMediaRecorder.ondataavailable = event => {
+                    if (event.data && event.data.size > 0) mapRecordedChunks.push(event.data);
+                };
+                mapMediaRecorder.onstop = () => {
+                    const blob = new Blob(mapRecordedChunks, { type: mimeType });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `map_recording_${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    mapRecordedChunks = [];
+                };
+                mapMediaRecorder.start(1000);
+                recordingStartedAt = Date.now();
+                recordingTimer = setInterval(updateRecordingTime, 250);
+                const btn = document.getElementById('recordVideoBtn');
+                const status = document.getElementById('recordingStatus');
+                if (btn) { btn.textContent = '⏹️ إيقاف التسجيل'; btn.classList.remove('btn-danger'); btn.classList.add('btn-dark'); }
+                if (status) status.style.display = 'block';
+            } catch (error) {
+                console.error('Video recording error:', error);
+                alert('تعذر بدء تسجيل الفيديو.');
+                mapMediaRecorder = null;
+            }
+        }
+
+        function stopVideoRecording() {
+            if (!mapMediaRecorder) return;
+            mapMediaRecorder.stop();
+            clearInterval(recordingTimer);
+            recordingTimer = null;
+            recordingStartedAt = 0;
+            const btn = document.getElementById('recordVideoBtn');
+            const status = document.getElementById('recordingStatus');
+            const time = document.getElementById('recordingTime');
+            if (btn) { btn.textContent = '🔴 تسجيل فيديو'; btn.classList.remove('btn-dark'); btn.classList.add('btn-danger'); }
+            if (status) status.style.display = 'none';
+            if (time) time.textContent = '00:00';
+            mapMediaRecorder = null;
+        }
+
+        function toggleVideoRecording() {
+            if (mapMediaRecorder && mapMediaRecorder.state === 'recording') stopVideoRecording();
+            else startVideoRecording();
+        }
+
+        function takeMapScreenshot() {
+            viewer.render();
+            setTimeout(() => {
+                const cesiumCanvas = viewer.canvas;
+                const finalCanvas = document.createElement('canvas');
+                finalCanvas.width = cesiumCanvas.width;
+                finalCanvas.height = cesiumCanvas.height;
+                const fCtx = finalCanvas.getContext('2d');
+
+                fCtx.drawImage(cesiumCanvas, 0, 0);
+                fCtx.drawImage(canvas, 0, 0);
+
+                const image = finalCanvas.toDataURL("image/png");
+                const a = document.createElement('a');
+                a.href = image;
+                a.download = 'map_screenshot.png';
+                a.click();
+            }, 100);
+        }
+    </script>
+</body>
+
+</html>
